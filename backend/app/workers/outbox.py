@@ -16,6 +16,7 @@ import signal
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -35,6 +36,7 @@ from app.integrations.whatsapp.base import (
     TemplateMessage,
     Unknown,
 )
+from app.workers.inbound import StatusNotMatched, WebhookProcessor
 
 logger = logging.getLogger(__name__)
 
@@ -75,14 +77,20 @@ class OutboxWorker:
         self,
         database: Database,
         adapter: MessagingAdapter,
+        *,
+        suppression_key: bytes,
         jitter: Callable[[float], float] = lambda delay: random.uniform(0, delay / 5),  # noqa: S311
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._database = database
         self._adapter = adapter
         self._jitter = jitter
+        self._clock = clock
+        self._inbound = WebhookProcessor(suppression_key)
         self._handlers: dict[str, Callable[[Job], None]] = {
             "VALIDATE_ACCOUNT": self._validate_account,
             "SEND_MESSAGE": self._send_message,
+            "PROCESS_WEBHOOK": self._process_webhook,
         }
 
     # Claiming and finishing ---------------------------------------------------------
@@ -136,7 +144,7 @@ class OutboxWorker:
     def process(self, job: Job) -> None:
         handler = self._handlers.get(job.kind)
         if handler is None:
-            # Handled in a later pull request (webhooks). Kept visible, never dropped silently.
+            # Kept visible, never dropped silently.
             with self._database.worker_transaction(job.tenant_id) as connection:
                 self._finish(connection, job, "FAILED", f"no handler for {job.kind}")
             return
@@ -187,27 +195,28 @@ class OutboxWorker:
         with self._database.worker_transaction(job.tenant_id) as connection:
             if isinstance(result, Accepted):
                 self._close_attempt(connection, message.message_id, attempt_no, "ACCEPTED", None)
+                # A status webhook may already have moved the message on (inbound.py).
                 connection.execute(
                     text(
-                        "UPDATE app.messages SET status = 'ACCEPTED',"
-                        " provider_message_id = :provider, last_error_code = NULL,"
-                        " updated_at = now() WHERE id = :id"
+                        "UPDATE app.messages SET provider_message_id = :provider,"
+                        " status = CASE WHEN status = 'QUEUED' THEN 'ACCEPTED' ELSE status END,"
+                        " last_error_code = NULL, updated_at = now() WHERE id = :id"
                     ),
                     {"provider": result.provider_message_id, "id": message.message_id},
                 )
                 self._finish(connection, job, "DONE")
             elif isinstance(result, Unknown):
                 self._close_attempt(connection, message.message_id, attempt_no, "UNKNOWN", None)
-                self._set_status(connection, message.message_id, "UNKNOWN", "UNKNOWN")
+                self._set_status(connection, message.message_id, "UNKNOWN", "UNKNOWN", True)
                 self._finish(connection, job, "DONE", result.reason[:256])
             elif isinstance(result, Rejected):
                 self._close_attempt(
                     connection, message.message_id, attempt_no, "REJECTED", result.code
                 )
                 if result.retryable and job.attempts < MAX_ATTEMPTS:
-                    self._set_status(connection, message.message_id, "PENDING", result.code)
+                    self._set_status(connection, message.message_id, "PENDING", result.code, True)
                 else:
-                    self._set_status(connection, message.message_id, "FAILED", result.code)
+                    self._set_status(connection, message.message_id, "FAILED", result.code, True)
                     self._finish(connection, job, "DONE", result.reason[:256])
         if isinstance(result, Rejected) and result.retryable and job.attempts < MAX_ATTEMPTS:
             raise Retry(result.reason)
@@ -261,6 +270,11 @@ class OutboxWorker:
                 ),
                 {"contact": row["contact_id"], "account": row["account_id"]},
             ).scalar()
+            # An opt-out outlives the contact record; checked by keyed hash (ERD suppressions).
+            if self._inbound.is_suppressed(connection, row["phone_e164"], user_id):
+                self._set_status(connection, message_id, "SKIPPED", "SUPPRESSED")
+                self._finish(connection, job, "DONE")
+                return None
             if not (row["phone_e164"] or user_id):
                 self._set_status(connection, message_id, "SKIPPED", "NO_RECIPIENT")
                 self._finish(connection, job, "DONE")
@@ -325,14 +339,63 @@ class OutboxWorker:
         )
 
     @staticmethod
-    def _set_status(connection: Connection, message_id: Any, status: str, code: str | None) -> None:
+    def _set_status(
+        connection: Connection,
+        message_id: Any,
+        status: str,
+        code: str | None,
+        queued_only: bool = False,
+    ) -> None:
+        """queued_only: after a provider call, where a webhook may have advanced the message."""
+        guard = " AND status = 'QUEUED'" if queued_only else ""
         connection.execute(
             text(
-                "UPDATE app.messages SET status = :status, last_error_code = :code,"
-                " updated_at = now() WHERE id = :id"
+                "UPDATE app.messages SET status = :status, last_error_code = :code,"  # noqa: S608
+                f" updated_at = now() WHERE id = :id{guard}"
             ),
             {"status": status, "code": code, "id": message_id},
         )
+
+    # Webhook events -----------------------------------------------------------------
+
+    def _process_webhook(self, job: Job) -> None:
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            row = _row(
+                connection,
+                "SELECT e.id, e.account_id, e.event_key, e.payload, e.processing_state"
+                " FROM app.outbox_jobs j JOIN app.webhook_events e"
+                " ON e.tenant_id = j.tenant_id AND e.id = j.webhook_event_id"
+                " WHERE j.id = :id FOR UPDATE OF e",
+                id=job.id,
+            )
+            if row is None or row["processing_state"] != "RECEIVED":
+                self._finish(connection, job, "DONE")
+                return
+            outcome, error = "PROCESSED", None
+            try:
+                with connection.begin_nested():
+                    self._inbound.apply(
+                        connection,
+                        job.tenant_id,
+                        row["account_id"],
+                        row["event_key"],
+                        row["payload"],
+                        self._clock(),
+                    )
+            except StatusNotMatched:
+                if job.attempts < MAX_ATTEMPTS:
+                    raise Retry("status for a message not recorded yet") from None
+                outcome, error = "FAILED", "status for an unknown message"
+            except (KeyError, TypeError, ValueError) as exc:
+                outcome, error = "FAILED", f"malformed event: {type(exc).__name__}"
+            connection.execute(
+                text(
+                    "UPDATE app.webhook_events SET processing_state = :state,"
+                    " processed_at = now() WHERE id = :id"
+                ),
+                {"state": outcome, "id": row["id"]},
+            )
+            self._finish(connection, job, "DONE" if outcome == "PROCESSED" else "FAILED", error)
 
 
 def main() -> None:  # pragma: no cover - process wiring, exercised by `make up`
@@ -343,7 +406,13 @@ def main() -> None:  # pragma: no cover - process wiring, exercised by `make up`
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     with httpx.Client(timeout=10, follow_redirects=False) as http:
-        worker = OutboxWorker(database, build_adapter(settings, http))
+        if settings.suppression_hash_key is None:
+            raise SystemExit("SUPPRESSION_HASH_KEY is required. Run `make setup`.")
+        worker = OutboxWorker(
+            database,
+            build_adapter(settings, http),
+            suppression_key=settings.suppression_hash_key.get_secret_value().encode(),
+        )
         logger.info("outbox worker started", extra={"mode": settings.messaging_mode})
         while not stop.is_set():
             try:

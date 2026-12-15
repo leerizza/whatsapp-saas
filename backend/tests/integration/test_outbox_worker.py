@@ -19,7 +19,7 @@ from app.db.session import Database
 from app.integrations.whatsapp.base import Account, SendResult, TemplateMessage
 from app.integrations.whatsapp.mock import MockAdapter, MockScenario
 from app.workers.outbox import MAX_ATTEMPTS, OutboxWorker
-from tests.integration.conftest import World
+from tests.integration.conftest import SUPPRESSION_KEY, World
 
 
 class CountingAdapter(MockAdapter):
@@ -136,7 +136,7 @@ def adapter() -> CountingAdapter:
 
 @pytest.fixture
 def worker(database: Database, adapter: CountingAdapter) -> Iterator[OutboxWorker]:
-    yield OutboxWorker(database, adapter, jitter=lambda _: 0.0)
+    yield OutboxWorker(database, adapter, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0)
 
 
 def test_validation_connects_or_restricts_the_account(
@@ -159,7 +159,7 @@ def test_validation_connects_or_restricts_the_account(
             a=account_id,
             d=f"validate:{account_id}",
         )
-    drain(OutboxWorker(database, adapter, jitter=lambda _: 0.0))
+    drain(OutboxWorker(database, adapter, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0))
     rows: dict[UUID, str] = dict(
         admin.execute(
             "SELECT id, status FROM app.whatsapp_accounts WHERE id IN (%s, %s)", (ok, restricted)
@@ -169,7 +169,7 @@ def test_validation_connects_or_restricts_the_account(
 
     # UAT-010a: a restricted account stops dispatch before the adapter is reached.
     blocked = message(database, world.ani_tenant, restricted)
-    drain(OutboxWorker(database, adapter, jitter=lambda _: 0.0))
+    drain(OutboxWorker(database, adapter, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0))
     assert state(admin, blocked) == ("SKIPPED", False, "ACCOUNT_RESTRICTED", None, "DONE")
     assert adapter.sent == []
 
@@ -257,14 +257,14 @@ def test_crash_after_the_call_ends_unknown_without_a_second_send(
 ) -> None:
     target = message(database, world.ani_tenant, account(database, world.ani, world.ani_tenant))
     crashing = CountingAdapter(crash=True)
-    drain(OutboxWorker(database, crashing, jitter=lambda _: 0.0))
+    drain(OutboxWorker(database, crashing, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0))
     assert state(admin, target)[3] == [None]  # the attempt stays open
     # The job is retried later; make it due now, as time passing would.
     admin.execute(
         "UPDATE app.outbox_jobs SET available_at = now() WHERE message_id = %s", (target,)
     )
     healthy = CountingAdapter()
-    drain(OutboxWorker(database, healthy, jitter=lambda _: 0.0))
+    drain(OutboxWorker(database, healthy, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0))
     assert state(admin, target) == ("UNKNOWN", False, "LEASE_EXPIRED", ["UNKNOWN"], "DONE")
     # Other tests' due jobs may run here too, so look only at this message.
     assert [m.message_id for m in crashing.sent].count(str(target)) == 1
@@ -290,7 +290,7 @@ def test_rejection_and_timeout_are_final(
         database, world.ani_tenant, account(database, world.ani, world.ani_tenant), phone=phone
     )
     adapter = CountingAdapter(MockScenario(outcomes={phone: outcome}))
-    drain(OutboxWorker(database, adapter, jitter=lambda _: 0.0))
+    drain(OutboxWorker(database, adapter, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0))
     assert state(admin, target) == expected
 
 
@@ -302,7 +302,7 @@ def test_rate_limit_backs_off_then_gives_up(
         database, world.ani_tenant, account(database, world.ani, world.ani_tenant), phone=phone
     )
     adapter = CountingAdapter(MockScenario(outcomes={phone: "RATE_LIMIT"}))
-    worker = OutboxWorker(database, adapter, jitter=lambda _: 0.0)
+    worker = OutboxWorker(database, adapter, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0)
     drain(worker)
     assert state(admin, target) == ("PENDING", False, "429", ["REJECTED"], "PENDING")
     delay = admin.execute(
@@ -324,14 +324,18 @@ def test_an_expired_lease_cannot_finish_the_job(
     database: Database, world: World, admin: psycopg.Connection
 ) -> None:
     message(database, world.ani_tenant, account(database, world.ani, world.ani_tenant))
-    first = OutboxWorker(database, CountingAdapter(), jitter=lambda _: 0.0)
+    first = OutboxWorker(
+        database, CountingAdapter(), suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0
+    )
     jobs = [job for job in first.claim(100) if job.tenant_id == world.ani_tenant]
     (stale,) = [job for job in jobs if job.kind == "SEND_MESSAGE"]
     admin.execute(
         "UPDATE app.outbox_jobs SET lease_until = now() - interval '1 second' WHERE id = %s",
         (stale.id,),
     )
-    second = OutboxWorker(database, CountingAdapter(), jitter=lambda _: 0.0)
+    second = OutboxWorker(
+        database, CountingAdapter(), suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0
+    )
     assert any(job.id == stale.id for job in second.claim(100))
     with database.worker_transaction(world.ani_tenant) as connection:
         assert not OutboxWorker._finish(connection, stale, "DONE")
@@ -351,7 +355,9 @@ def test_parallel_workers_send_each_message_once(
 
     def run(adapter: CountingAdapter) -> None:
         barrier.wait()
-        drain(OutboxWorker(database, adapter, jitter=lambda _: 0.0))
+        drain(
+            OutboxWorker(database, adapter, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0)
+        )
 
     threads = [threading.Thread(target=run, args=(adapter,)) for adapter in adapters]
     for thread in threads:
@@ -363,26 +369,3 @@ def test_parallel_workers_send_each_message_once(
     assert sorted(mine) == sorted(str(target) for target in targets)
     statuses = {state(admin, target)[0] for target in targets}
     assert statuses == {"ACCEPTED"}
-
-
-def test_unhandled_kinds_fail_visibly(
-    database: Database, world: World, worker: OutboxWorker, admin: psycopg.Connection
-) -> None:
-    account_id = account(database, world.ani, world.ani_tenant)
-    phone = admin.execute(
-        "SELECT phone_number_id FROM app.whatsapp_accounts WHERE id = %s", (account_id,)
-    ).fetchone()
-    assert phone is not None
-    with database.unscoped_transaction() as connection:
-        stored = connection.execute(
-            text("SELECT app.ingest_webhook('MOCK', :p, :k, '{}')"),
-            {"p": phone[0], "k": uuid4().hex * 2},
-        ).scalar()
-    assert stored == "STORED"
-    drain(worker)
-    row = admin.execute(
-        "SELECT state, last_error FROM app.outbox_jobs WHERE tenant_id = %s"
-        " AND kind = 'PROCESS_WEBHOOK'",
-        (world.ani_tenant,),
-    ).fetchone()
-    assert row == ("FAILED", "no handler for PROCESS_WEBHOOK")

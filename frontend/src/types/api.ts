@@ -8832,6 +8832,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Correctly signed, but not a WhatsApp Business Account webhook object; nothing stored */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Signature invalid */
             401: {
                 headers: {
