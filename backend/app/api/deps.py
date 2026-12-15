@@ -6,6 +6,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.errors import ApiError, unauthenticated
 from app.core.security import Principal, TokenVerifier
+from app.services.accounts import AccountService
 from app.services.workspaces import WorkspaceService
 
 _bearer = HTTPBearer(auto_error=False)
@@ -32,6 +33,20 @@ def get_workspace_id(
     return id
 
 
+def get_selected_workspace(
+    _: Annotated[Principal, Depends(get_principal)],
+    x_workspace_id: Annotated[UUID, Header()],
+) -> UUID:
+    """For routes without a workspace in the path. Selects context; the service checks
+    live membership before anything is read."""
+    return x_workspace_id
+
+
+def get_account_service(request: Request) -> AccountService:
+    service: AccountService = request.app.state.accounts
+    return service
+
+
 def get_service(request: Request) -> WorkspaceService:
     service: WorkspaceService = request.app.state.workspaces
     return service
@@ -40,6 +55,8 @@ def get_service(request: Request) -> WorkspaceService:
 CurrentUser = Annotated[Principal, Depends(get_principal)]
 WorkspaceId = Annotated[UUID, Depends(get_workspace_id)]
 Workspaces = Annotated[WorkspaceService, Depends(get_service)]
+SelectedWorkspace = Annotated[UUID, Depends(get_selected_workspace)]
+Accounts = Annotated[AccountService, Depends(get_account_service)]
 IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)]
 Cursor = Annotated[str | None, Query(max_length=512)]
 Limit = Annotated[int, Query(ge=1, le=100)]

@@ -7,13 +7,15 @@ import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import health, me, workspaces
+from app.api.routes import accounts, health, me, workspaces
 from app.core.config import Settings, get_settings
 from app.core.errors import install_error_handlers
 from app.core.logging import CorrelationMiddleware, configure_logging
 from app.core.security import JwksCache, TokenVerifier
 from app.db.session import Database, build_engine
+from app.repositories.accounts import SqlAccountUnitOfWork
 from app.repositories.workspaces import SqlUnitOfWork
+from app.services.accounts import AccountService
 from app.services.workspaces import WorkspaceService
 
 
@@ -40,6 +42,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.messaging_mode = settings.messaging_mode
     app.state.ping = database.ping
     app.state.workspaces = WorkspaceService(SqlUnitOfWork(database))
+    test_account = (
+        (settings.meta_test_waba_id, settings.meta_test_phone_number_id)
+        if settings.meta_test_waba_id and settings.meta_test_phone_number_id
+        else None
+    )
+    app.state.accounts = AccountService(
+        SqlAccountUnitOfWork(database), settings.messaging_mode, test_account
+    )
     app.state.verifier = TokenVerifier(
         JwksCache(settings.supabase_jwks_url, http),
         issuer=settings.supabase_jwt_issuer,
@@ -58,4 +68,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(me.router)
     app.include_router(workspaces.router)
+    app.include_router(accounts.router)
     return app
