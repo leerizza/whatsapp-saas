@@ -80,15 +80,16 @@ class MetaTestAdapter:
         try:
             response = self._http.get(
                 self._url(account.phone_number_id),
+                params={"fields": "health_status"},
                 headers=self._headers(),
                 timeout=TIMEOUT,
                 follow_redirects=False,
             )
         except httpx.HTTPError:
             return AccountCheck(status="ERROR", reason="provider unreachable")
-        if response.status_code == 200:
-            return AccountCheck(status="CONNECTED")
-        return AccountCheck(status="ERROR", reason=f"provider answered {response.status_code}")
+        if response.status_code != 200:
+            return AccountCheck(status="ERROR", reason=f"provider answered {response.status_code}")
+        return _health(response)
 
     def send_template(self, account: Account, message: TemplateMessage) -> SendResult:
         refused = refuse_unless_sendable(account)
@@ -125,6 +126,43 @@ class MetaTestAdapter:
         except httpx.HTTPError:
             return Unknown(reason="no answer after the request was sent")
         return _classify(response)
+
+
+def _health(response: httpx.Response) -> AccountCheck:
+    """Meta's overall verdict on sending (D17). A readable number is not enough: its WABA or
+    business can be blocked while Meta still answers sends with a message ID."""
+    try:
+        data: Any = response.json()
+    except ValueError:
+        data = None
+    health = data.get("health_status") if isinstance(data, dict) else None
+    verdict = health.get("can_send_message") if isinstance(health, dict) else None
+    if verdict == "AVAILABLE":
+        return AccountCheck(status="CONNECTED")
+    if verdict == "LIMITED":
+        return AccountCheck(status="CONNECTED", reason=f"limited: {_blockers(health, verdict)}")
+    if verdict == "BLOCKED":
+        return AccountCheck(status="RESTRICTED", reason=f"blocked: {_blockers(health, verdict)}")
+    return AccountCheck(status="ERROR", reason="provider did not report its health status")
+
+
+def _blockers(health: Any, verdict: str) -> str:
+    """Entity types and error codes only, e.g. "WABA 141006". No IDs, no provider text."""
+    found: list[str] = []
+    entities = health.get("entities")
+    for entity in entities if isinstance(entities, list) else []:
+        if not isinstance(entity, dict) or entity.get("can_send_message") != verdict:
+            continue
+        errors = entity.get("errors")
+        codes = [
+            str(error["error_code"])
+            for error in (errors if isinstance(errors, list) else [])
+            if isinstance(error, dict) and isinstance(error.get("error_code"), int)
+        ]
+        kind = entity.get("entity_type")
+        name = kind if kind in ("PHONE_NUMBER", "WABA", "BUSINESS", "APP") else "OTHER"
+        found.append(" ".join([name, *codes]))
+    return "; ".join(found) or "no detail given"
 
 
 def _classify(response: httpx.Response) -> SendResult:

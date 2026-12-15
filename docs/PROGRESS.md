@@ -3,7 +3,7 @@
 |---|---|---|
 | Documentation baseline v1.2 | Complete | Decisions D1–D10; OpenAPI validator PASS |
 | Sprint 0 Foundation | **COMPLETE** | All required checks pass on macOS and CI; PRs #1–#3 merged on the owner's instruction. Log below |
-| Sprint 1 Messaging core | **COMPLETE on merge of the close-out PR** | #4, #6, #7, #9, #10, #11 merged; `make send-test` and close-out in the last PR. UAT-021 BLOCKED (no authorized credentials), recorded as the roadmap allows. Log below |
+| Sprint 1 Messaging core | **COMPLETE on merge of the close-out PR** | #4, #6, #7, #9, #10, #11 merged; `make send-test` and close-out in the last PR. UAT-021 BLOCKED (Meta account blocked, webhook not connected), recorded as the roadmap allows. Log below |
 | Sprint 2–5 | NOT_STARTED | none |
 | Production / billing | NOT_AUTHORIZED | none |
 
@@ -136,7 +136,7 @@ Same macOS environment. Owner approved the plan and every proposal in it (D11–
 | UAT-011 | PASS | Same signed delivery posted three times: one event, one inbound message (`test_webhooks.py`) |
 | UAT-012 | PASS | Wrong, missing or malformed signature and an unconfigured secret: 401 and no rows; wrong verify token: 403 |
 | UAT-034 | PASS | Person without a phone number identified by BSUID, stored once; `stop` records REVOKED and a suppression; a later grant does not lift the suppression |
-| UAT-021 | BLOCKED | No authorized test credentials or test number. `make send-test` is ready and tested against a fake Meta; a real run needs credentials and the owner's typed approval per run (D12) |
+| UAT-021 | BLOCKED | One owner-approved real send on 15 December 2026 (UTC): ACCEPTED by Meta with a provider ID, 1 attempt, **not received**. Meta reports the WABA and business BLOCKED (payment method 141006, business verification 141010, business profile 131000), the likely cause; not confirmed, because no status webhook is connected. Needs those resolved, an HTTPS webhook address and a new approved send |
 | UAT-020 (Sprint 1 part) | PASS | See close-out below |
 
 ### Unresolved risks
@@ -214,6 +214,18 @@ Integrations page at `/integrations` (D15): account list with status in text, re
 
 Also fixed: `make help` printed "Makefile" instead of command names, because `.env` is included as a makefile.
 
+### Branch `fix/validate-provider-health` (open PR on top of the close-out branch)
+Defect found by the first real send: validation showed CONNECTED because the number was readable, while Meta blocked sending. Validation now follows Meta's `health_status` (D17): BLOCKED gives RESTRICTED, anything unclear gives ERROR. `make send-test` shows the reason codes before asking for approval.
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract | `make check` | PASS |
+| Backend unit, integration | `pytest`, `pytest tests/integration`, run with MOCK and no META_* values | PASS, 96 and 80 (8 new) |
+| Frontend | `npm test`, `npm run build` | PASS, 12 |
+| Browser tests | `make e2e` | NOT_RUN locally, the stack was in META_TEST; CI runs them in MOCK |
+| Mutation check | BLOCKED treated as CONNECTED | 2 tests FAILED; restored |
+| Live read-only validation | META_TEST adapter, one GET | RESTRICTED, `WABA 141006; BUSINESS 141010 131000` |
+
 ### Sprint 1 exit against the roadmap
 | Deliverable | State |
 |---|---|
@@ -222,7 +234,7 @@ Also fixed: `make help` printed "Makefile" instead of command names, because `.e
 | Contact identities (BSUID) | Done (#10) |
 | Webhook verify and dedup | Done (#10) |
 | Account status | Done (#9, #11) |
-| Single authorized test | Command ready; real run BLOCKED on credentials and approval |
+| Single authorized test | One approved send accepted by Meta, not received; UAT-021 BLOCKED |
 
 ### Next approved task
 None. Sprint 2 (contacts and templates) needs the owner's approval of its plan. Before Sprint 2: confirm the opt-out words (D13).
@@ -235,6 +247,8 @@ Accounts and worker branch: `backend/app/api/deps.py`, `backend/app/api/routes/a
 Webhook branch: `.env.example`, `backend/app/api/routes/webhooks.py`, `backend/app/core/config.py`, `backend/app/core/suppression.py`, `backend/app/integrations/whatsapp/webhooks.py`, `backend/app/main.py`, `backend/app/services/webhooks.py`, `backend/app/workers/inbound.py`, `backend/app/workers/outbox.py`, `backend/tests/integration/conftest.py`, `backend/tests/integration/test_outbox_worker.py`, `backend/tests/integration/test_webhooks.py`, `backend/tests/unit/test_api.py`, `backend/tests/unit/test_webhook_payloads.py`, `compose.yaml`, `docs/API_CONTRACT.yaml`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `frontend/src/types/api.ts`, `scripts/setup.sh`.
 
 Close-out branch: `Makefile`, `backend/app/workers/send_test.py`, `backend/tests/integration/test_send_test.py`, `docs/DECISIONS.md`, `docs/HANDOVER.md`, `docs/PROGRESS.md`.
+
+Provider health branch: `backend/app/integrations/whatsapp/meta_test.py`, `backend/app/workers/outbox.py`, `backend/app/workers/send_test.py`, `backend/tests/integration/test_send_test.py`, `backend/tests/unit/test_whatsapp_adapters.py`, `frontend/src/features/integrations/IntegrationsPage.tsx`, `docs/DECISIONS.md`, `docs/HANDOVER.md`, `docs/PROGRESS.md`.
 
 Integrations page branch: `frontend/src/features/integrations/IntegrationsPage.tsx`, `frontend/src/features/integrations/queries.ts`, `frontend/src/app/App.tsx`, `frontend/src/app/App.test.tsx`, `frontend/src/layouts/AppLayout.tsx`, `frontend/src/lib/api.ts`, `frontend/e2e/foundation.spec.ts`, `docs/PROGRESS.md`.
 
