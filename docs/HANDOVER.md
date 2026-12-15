@@ -1,7 +1,7 @@
 # Handover: Sprint 0 on macOS
-15 December 2026. Repository `github.com/leerizza/whatsapp-saas`. PR #1 (`feat/sprint-0-foundation`) merged into `main`; close-out on branch `chore/sprint-0-closeout`.
+15 December 2026. Repository `github.com/leerizza/whatsapp-saas`. Sprint 0 PRs #1–#3 merged into `main`.
 
-**Status: VERIFIED on macOS, awaiting owner sign-off.** Every "Required" row below passes on macOS and in GitHub Actions. Sprint 0 is complete when the owner signs off.
+**Status: COMPLETE.** Every "Required" row below passes on macOS and in GitHub Actions, and the Sprint 0 PRs are merged. Sprint 1 progress is in `PROGRESS.md`.
 
 ## 1. Completed tasks
 - Audit findings resolved in all documents; decisions D1–D10 recorded; contract v1.2.0 passes the OpenAPI validator.
