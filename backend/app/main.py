@@ -1,0 +1,61 @@
+"""Application factory. Run with: uvicorn app.main:create_app --factory"""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import httpx
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.routes import health, me, workspaces
+from app.core.config import Settings, get_settings
+from app.core.errors import install_error_handlers
+from app.core.logging import CorrelationMiddleware, configure_logging
+from app.core.security import JwksCache, TokenVerifier
+from app.db.session import Database, build_engine
+from app.repositories.workspaces import SqlUnitOfWork
+from app.services.workspaces import WorkspaceService
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    configure_logging()
+    database = Database(build_engine(settings.database_url.get_secret_value()))
+    http = httpx.Client(timeout=5, follow_redirects=False)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        http.close()  # noqa: ASYNC212 - shutdown only, nothing else is running
+        database.dispose()
+
+    local = settings.app_env == "local"
+    app = FastAPI(
+        title="WhatsApp Campaign & Automation Platform API",
+        lifespan=lifespan,
+        docs_url="/docs" if local else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if local else None,
+    )
+    app.state.messaging_mode = settings.messaging_mode
+    app.state.ping = database.ping
+    app.state.workspaces = WorkspaceService(SqlUnitOfWork(database))
+    app.state.verifier = TokenVerifier(
+        JwksCache(settings.supabase_jwks_url, http),
+        issuer=settings.supabase_jwt_issuer,
+        audience=settings.supabase_jwt_audience,
+    )
+    install_error_handlers(app)
+    # The last middleware added runs first, so CORS headers are also set on errors.
+    app.add_middleware(CorrelationMiddleware)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.cors_origins),
+        allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "X-Workspace-ID", "Idempotency-Key"],
+        expose_headers=["X-Correlation-ID"],
+    )
+    app.include_router(health.router)
+    app.include_router(me.router)
+    app.include_router(workspaces.router)
+    return app
