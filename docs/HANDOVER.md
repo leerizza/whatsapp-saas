@@ -1,72 +1,61 @@
-# Handover: Sprint 0 on macOS
-15 December 2026. Repository `github.com/leerizza/whatsapp-saas`. Sprint 0 PRs #1–#3 merged into `main`.
+# Handover: after Sprint 1
+15 December 2026. Repository `github.com/leerizza/whatsapp-saas`, branch `main`. Sprint 0 PRs #1–#3 and Sprint 1 PRs #4, #6, #7, #9, #10, #11 are merged; the Sprint 1 close-out PR adds `make send-test`.
 
-**Status: COMPLETE.** Every "Required" row below passes on macOS and in GitHub Actions, and the Sprint 0 PRs are merged. Sprint 1 progress is in `PROGRESS.md`.
+**Status:** Sprint 0 COMPLETE. Sprint 1 COMPLETE when the close-out PR is merged, with UAT-021 BLOCKED as the roadmap allows. Sprint 2 is not approved. Details and evidence: `PROGRESS.md`.
 
-## 1. Completed tasks
-- Audit findings resolved in all documents; decisions D1–D10 recorded; contract v1.2.0 passes the OpenAPI validator.
-- Backend: safe-mode startup check, ES256 token verification, standard errors, structured logs, health, profile, workspaces, members, invitations, idempotent invites, audit entries.
-- Database: role script, first migration with six tables, forced RLS, three bootstrap functions, last-owner guard.
-- Frontend: sign-in, registration, password reset, workspaces, members, invitations, settings, simulation banner, light and dark themes, Indonesian text.
-- Environment: Supabase configuration, Compose, Dockerfiles, Make commands, CI workflow.
-- Tests: 38 backend and 8 frontend unit tests, 34 integration tests and 3 browser tests pass on macOS (see `PROGRESS.md`).
+## 1. What exists
+- **Foundation (Sprint 0):** ES256 sign-in through Supabase, workspaces, members, invitations, settings, roles and forced RLS, audit, idempotency, health, CI.
+- **Messaging core (Sprint 1):**
+  - Migration 0002 with the messaging tables (D11).
+  - MOCK and META_TEST adapters (MOCK is the default).
+  - WhatsApp account endpoints.
+  - The outbox worker, which runs as the Compose service `worker`.
+  - The signed webhook endpoint with quarantine for unknown numbers.
+  - Inbound messages, with contacts identified by phone number or BSUID (D14).
+  - Opt-out words, which create a revocation and keyed-hash suppressions (D13, D16).
+  - Status events that only move forward.
+  - The Integrations page.
+  - `make send-test` (D12).
 
-## 2. Remaining tasks
-| Order | Task | Command | State |
-|---|---|---|---|
-| 1 | Stack starts; tokens use ES256 | `make setup && make up` | Required, PASS |
-| 2 | Migrations, RLS, real login, simultaneous requests, role matrix | `make test-integration` | Required, PASS after the downgrade fix |
-| 3 | Browser tests | `make e2e` | Required, PASS after the test-timing fix |
-| 4 | Secret scan and audit through the documented command | `make scan` | Required, PASS |
-| 5 | Record results in `PROGRESS.md`, owner review | | Recorded; owner sign-off open |
-| 6 | Push and run CI | | PASS on PR #1 |
+## 2. Commands
+| Purpose | Command |
+|---|---|
+| Install and create local secrets (also adds `SUPPRESSION_HASH_KEY` to an older `.env`) | `make setup` |
+| Start Supabase, migrate, start API, worker and web | `make up` |
+| Lint, types, contract and generated types | `make check` |
+| Unit and component tests | `make test` |
+| Database, RLS, worker and webhook tests | `make test-integration` |
+| Browser tests | `make e2e` |
+| Secret scan and dependency audit | `make scan` |
+| One real test send: META_TEST only, allowlisted number, typed approval each run | `make send-test WORKSPACE=<id> TO=<+E.164>` |
 
-Do not start Sprint 1 before the owner signs off and approves its plan.
+## 3. Before any real Meta test (UAT-021)
+These steps need the owner. Nothing below has been done.
+1. Get authorized Meta test resources, then set every `META_*` value in `.env` and set `MESSAGING_MODE=META_TEST`. Never commit these values. Set `META_GRAPH_API_VERSION` only after checking it against Meta's changelog.
+2. Run `make up`. Then, on the Integrations page, connect the configured test account and validate it until it is CONNECTED.
+3. Point the Meta webhook at a reachable HTTPS address of `/webhooks/whatsapp`. Locally this needs a tunnel, which is not set up.
+4. Run `make send-test` and type the approval phrase. The command reports acceptance, and delivery arrives later by webhook.
+5. Record the provider message ID and the status events in `PROGRESS.md`. Then repeat the UAT-020 scan with the META_* secrets set.
 
-## 3. Architecture decisions
-D1–D10 are in `DECISIONS.md`. Most relevant here: Supabase CLI plus Compose (D1), database roles (D2), invitations without email (D3), header and status rules (D4), ES256 only (D5). Redis and Celery are deferred (D9).
+## 4. Decisions to revisit
+- **D13:** confirm the opt-out words with the owner before Sprint 2.
+- **D16:** receiving `account_update` needs a migration that changes `ingest_webhook`.
+- **Worker identity:** the worker uses `app_api` with a worker marker. A separate login remains an option.
 
-Choices made during implementation:
-- The repository layer uses SQLAlchemy Core with explicit SQL rather than ORM models, so queries and RLS policies can be reviewed side by side. There is no `models` package.
-- UI components are small accessible native elements. shadcn/ui is not installed yet; add it when Sprint 2 needs dialogs and data tables.
-- Zustand, ECharts, Polars and openpyxl are not installed because nothing in Sprint 0 uses them.
-- `eslint-plugin-jsx-a11y` does not support ESLint 10; accessibility is checked with axe in component and browser tests.
+## 5. Known limitations
+- Restriction notices from Meta are not received; account validation is the only detection.
+- Worker status changes are not in the audit log.
+- No general request rate limiting.
+- An issued access token stays valid until it expires (one hour) after sign-out; workspace access is still checked on every request.
+- The frontend bundle is above Vite's 500 kB notice.
+- The web Dockerfile is a development server. Production hosting is undecided, and production is disabled.
+- FastAPI's test client warns that `httpx` support is deprecated. This affects tests only.
 
-## 4. Dependency requirements
-- Machine: see `ENVIRONMENT_SETUP.md`. Exact packages: `backend/uv.lock` and `frontend/package-lock.json`; both include macOS arm64 builds.
+## 6. Architecture notes
+- SQLAlchemy Core with explicit SQL, so queries and RLS policies can be reviewed side by side.
+- Small accessible native UI components. shadcn/ui is not installed yet; add it when Sprint 2 needs dialogs and data tables.
 - TypeScript stays on 5.9.3 until `openapi-typescript` supports a later major version.
-- Known notice: FastAPI's test client warns that `httpx` support is deprecated in favour of `httpx2`. Tests only.
+- Accessibility is checked with axe in component and browser tests, because `eslint-plugin-jsx-a11y` does not support ESLint 10.
 
-## 5. Test results
-See `PROGRESS.md` for commands and outcomes.
-
-## 6. Known limitations
-- RLS policies and SQL functions run against PostgreSQL in `make test-integration`. Writes do not yet check affected rows, so a bypassed application check would return 200 without a change (see `PROGRESS.md` risks).
-- The in-memory repository used by unit tests proves API rules, not isolation; isolation and roles are proven by the integration tests.
-- No general request rate limiting; only a limit of five owned workspaces per user.
-- Signing out ends the browser session, but an issued access token stays valid until it expires (one hour). Workspace access is still checked on every request.
-- The frontend bundle is above Vite's 500 kB notice; split it when feature pages are added.
-- The web Dockerfile is a development server. Production hosting is undecided.
-
-## 7. Resume on macOS
-The repository has no remote. On the current device, pack everything into one file and copy it to the Mac:
-```
-git bundle create whatsapp-saas.bundle --all
-```
-On the Mac:
-```
-git clone -b feat/sprint-0-foundation whatsapp-saas.bundle whatsapp-saas
-cd whatsapp-saas
-git branch main origin/main
-git remote remove origin
-git config user.name "YOUR NAME"
-git config user.email "YOUR EMAIL"
-make setup
-make up
-make check
-make test
-make test-integration
-make e2e
-make scan
-```
-Then start `claude` in the folder with: "Read CLAUDE.md and docs/HANDOVER.md. Finish the remaining Sprint 0 tasks, fix what fails, and record the results in docs/PROGRESS.md."
+## 7. Resume
+Clone the repository, then run `make setup`, `make up`, and the checks in section 2. To continue, start `claude` in the folder with: "Read CLAUDE.md, docs/HANDOVER.md and docs/PROGRESS.md, then propose the Sprint 2 plan for approval."
