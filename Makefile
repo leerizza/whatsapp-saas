@@ -7,10 +7,10 @@ COMPOSE = docker compose
 GITLEAKS_IMAGE = ghcr.io/gitleaks/gitleaks:v8.30.1
 
 .DEFAULT_GOAL := help
-.PHONY: help setup up down reset check format types test test-integration e2e scan
+.PHONY: help setup up down reset check format types test test-integration e2e scan send-test
 
 help:  ## List commands
-	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /|/' | awk -F'|' '{printf "  %-18s %s\n", $$1, $$2}'
+	@grep -hE '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /|/' | awk -F'|' '{printf "  %-18s %s\n", $$1, $$2}'
 
 setup:  ## Install dependencies and create local secrets
 	./scripts/setup.sh
@@ -51,6 +51,10 @@ test-integration:  ## Database, RLS and login tests; needs `make up`
 
 e2e:  ## Browser tests; needs `make up`
 	cd frontend && npx playwright install chromium && npm run e2e
+
+send-test:  ## ONE real META_TEST send; owner approval typed each run (D12). WORKSPACE=<id> TO=<+E.164>
+	@test -n "$(WORKSPACE)" -a -n "$(TO)" || { echo "Usage: make send-test WORKSPACE=<id> TO=<+E.164>"; exit 1; }
+	$(UV_RUN) python -m app.workers.send_test --workspace "$(WORKSPACE)" --to "$(TO)"
 
 scan:  ## Secret scan and dependency audit
 	docker run --rm -v "$(CURDIR):/repo:ro" $(GITLEAKS_IMAGE) git /repo --redact

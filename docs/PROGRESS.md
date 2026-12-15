@@ -3,7 +3,7 @@
 |---|---|---|
 | Documentation baseline v1.2 | Complete | Decisions D1–D10; OpenAPI validator PASS |
 | Sprint 0 Foundation | **COMPLETE** | All required checks pass on macOS and CI; PRs #1–#3 merged on the owner's instruction. Log below |
-| Sprint 1 Messaging core | **IN_PROGRESS** | Decisions D11–D15, schema 0002, adapters, account endpoints, worker and webhooks merged (#4, #7, #6, #9, #10); Integrations page in review. Log below |
+| Sprint 1 Messaging core | **COMPLETE on merge of the close-out PR** | #4, #6, #7, #9, #10, #11 merged; `make send-test` and close-out in the last PR. UAT-021 BLOCKED (no authorized credentials), recorded as the roadmap allows. Log below |
 | Sprint 2–5 | NOT_STARTED | none |
 | Production / billing | NOT_AUTHORIZED | none |
 
@@ -133,15 +133,19 @@ Same macOS environment. Owner approved the plan and every proposal in it (D11–
 |---|---|---|
 | UAT-008a | PASS | `test_whatsapp_adapters.py` |
 | UAT-010a | PASS (validation path) | Validation persists RESTRICTED; the worker then skips sends with `ACCOUNT_RESTRICTED` before the adapter (`test_outbox_worker.py`). Restriction notices by webhook (`account_update`) are deferred (D16) |
-| UAT-011 | PASS (webhook branch) | Same signed delivery posted three times: one event, one inbound message (`test_webhooks.py`) |
-| UAT-012 | PASS (webhook branch) | Wrong, missing or malformed signature and an unconfigured secret: 401 and no rows; wrong verify token: 403 |
-| UAT-034 | PASS (webhook branch) | Person without a phone number identified by BSUID, stored once; `stop` records REVOKED and a suppression; a later grant does not lift the suppression |
-| UAT-021 | BLOCKED | No authorized test credentials or test number; needs owner approval for any send |
+| UAT-011 | PASS | Same signed delivery posted three times: one event, one inbound message (`test_webhooks.py`) |
+| UAT-012 | PASS | Wrong, missing or malformed signature and an unconfigured secret: 401 and no rows; wrong verify token: 403 |
+| UAT-034 | PASS | Person without a phone number identified by BSUID, stored once; `stop` records REVOKED and a suppression; a later grant does not lift the suppression |
+| UAT-021 | BLOCKED | No authorized test credentials or test number. `make send-test` is ready and tested against a fake Meta; a real run needs credentials and the owner's typed approval per run (D12) |
+| UAT-020 (Sprint 1 part) | PASS | See close-out below |
 
 ### Unresolved risks
 - One unexplained e2e failure on stale containers (above). Watch CI; rebuild containers after merges.
 - Worker identity: `app_api` with the `app.actor = 'worker'` marker. A separate `app_worker` login remains an option.
 - Graph API version, error codes and `biz_opaque_callback_data` are unverified until META_TEST is authorized.
+- Meta restriction notices (`account_update`) are not received (D16); validation is the only detection.
+- Worker status changes are not in the audit log (the audit policy requires a user).
+- Opt-out words are provisional (D13); confirm with the owner before Sprint 2.
 
 ### Accounts and worker: merged as #9
 Account endpoints and the outbox worker.
@@ -181,7 +185,7 @@ What the tests show:
 
 Local `.env` gained `SUPPRESSION_HASH_KEY`; `make setup` now adds it to an older `.env`.
 
-### Branch `feat/sprint-1-integrations-page` (open PR, not merged)
+### Integrations page: merged as #11
 Integrations page at `/integrations` (D15): account list with status in text, restriction notice, connect form without any credential field, validate with polling that slows down and stops after 60 seconds, disconnect after confirmation. Owners manage; admins and operators read; viewers see a role notice and no account request is made.
 
 | Check | Command | Result |
@@ -193,8 +197,35 @@ Integrations page at `/integrations` (D15): account list with status in text, re
 | Scans | `make scan` | PASS |
 | Mutation check | Operators given owner actions | Role test FAILED; restored |
 
+### Close-out branch `feat/sprint-1-close-out` (open PR, not merged)
+`make send-test` (D12) and Sprint 1 close-out.
+
+`make send-test WORKSPACE=<id> TO=<+E.164>` refuses unless MESSAGING_MODE is META_TEST with complete settings, the recipient is allowlisted, the workspace has the configured test account CONNECTED, the recipient never opted out, and the person running it types `KIRIM <number>` at a terminal (no flag skips this). It records the contact, the approval as consent evidence (`OWNER_TEST_APPROVAL`), the message and a job; the outbox worker sends with the usual checks and the attempt committed first. **Not run against Meta.**
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract | `make check` | PASS |
+| Unit and component tests | `make test` | PASS, 89 backend and 12 frontend |
+| Integration | `make test-integration` | PASS, 79 (5 new send-test tests, Meta replaced by an httpx MockTransport) |
+| Browser tests | `make e2e` | PASS, 4/4 |
+| Scans | `make scan` | PASS: gitleaks no leaks, pip-audit and npm audit nothing |
+| Mutation checks | Allowlist, opt-out and typed-approval checks disabled one at a time | Each made its test FAIL; restored |
+| UAT-020 rescan | Scratch script over the production bundle, dev-server modules (including the Integrations page), API responses (including the webhook and account endpoints) and container logs, after `make e2e` | PASS: 7 secret values checked (database passwords, `SUPPRESSION_HASH_KEY`, Supabase service key, secret key and JWT secret, signing key private part), all clean. META_* secrets are empty in MOCK, so they were not checked; repeat when META_TEST is configured |
+
+Also fixed: `make help` printed "Makefile" instead of command names, because `.env` is included as a makefile.
+
+### Sprint 1 exit against the roadmap
+| Deliverable | State |
+|---|---|
+| PostgreSQL outbox worker | Done (#9) |
+| Provider interface, MOCK, META_TEST behind server gate | Done (#6) |
+| Contact identities (BSUID) | Done (#10) |
+| Webhook verify and dedup | Done (#10) |
+| Account status | Done (#9, #11) |
+| Single authorized test | Command ready; real run BLOCKED on credentials and approval |
+
 ### Next approved task
-Sprint 1: `make send-test` (D12; any real run needs owner approval and authorized credentials), then Sprint 1 close-out with the UAT-020 rescan.
+None. Sprint 2 (contacts and templates) needs the owner's approval of its plan. Before Sprint 2: confirm the opt-out words (D13).
 
 ### Changed files
 `backend/alembic/versions/0001_foundation.py`, `frontend/e2e/foundation.spec.ts`, `docs/PROGRESS.md`.
@@ -202,6 +233,8 @@ Sprint 1: `make send-test` (D12; any real run needs owner approval and authorize
 Accounts and worker branch: `backend/app/api/deps.py`, `backend/app/api/routes/accounts.py`, `backend/app/db/session.py`, `backend/app/main.py`, `backend/app/repositories/accounts.py`, `backend/app/schemas/accounts.py`, `backend/app/services/accounts.py`, `backend/app/workers/`, `backend/tests/integration/conftest.py`, `backend/tests/integration/test_accounts_api.py`, `backend/tests/integration/test_outbox_worker.py`, `backend/tests/integration/test_role_matrix.py`, `backend/tests/unit/test_api.py`, `compose.yaml`, `docs/PROGRESS.md`.
 
 Webhook branch: `.env.example`, `backend/app/api/routes/webhooks.py`, `backend/app/core/config.py`, `backend/app/core/suppression.py`, `backend/app/integrations/whatsapp/webhooks.py`, `backend/app/main.py`, `backend/app/services/webhooks.py`, `backend/app/workers/inbound.py`, `backend/app/workers/outbox.py`, `backend/tests/integration/conftest.py`, `backend/tests/integration/test_outbox_worker.py`, `backend/tests/integration/test_webhooks.py`, `backend/tests/unit/test_api.py`, `backend/tests/unit/test_webhook_payloads.py`, `compose.yaml`, `docs/API_CONTRACT.yaml`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `frontend/src/types/api.ts`, `scripts/setup.sh`.
+
+Close-out branch: `Makefile`, `backend/app/workers/send_test.py`, `backend/tests/integration/test_send_test.py`, `docs/DECISIONS.md`, `docs/HANDOVER.md`, `docs/PROGRESS.md`.
 
 Integrations page branch: `frontend/src/features/integrations/IntegrationsPage.tsx`, `frontend/src/features/integrations/queries.ts`, `frontend/src/app/App.tsx`, `frontend/src/app/App.test.tsx`, `frontend/src/layouts/AppLayout.tsx`, `frontend/src/lib/api.ts`, `frontend/e2e/foundation.spec.ts`, `docs/PROGRESS.md`.
 
