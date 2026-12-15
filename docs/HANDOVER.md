@@ -30,7 +30,7 @@
 | One real test send: META_TEST only, allowlisted number, typed approval each run | `make send-test WORKSPACE=<id> TO=<+E.164>` |
 
 ## 3. Before any real Meta test (UAT-021)
-These steps need the owner. Nothing below has been done.
+These steps need the owner. Steps 1 and 2 were done locally and one approved send was accepted by Meta but not received (see `PROGRESS.md`). First resolve the blocks Meta reports: payment method, business profile, business verification. Then validate again until CONNECTED, and continue from step 3. Run the test suites only with `MESSAGING_MODE=MOCK`.
 1. Get authorized Meta test resources, then set every `META_*` value in `.env` and set `MESSAGING_MODE=META_TEST`. Never commit these values. Set `META_GRAPH_API_VERSION` only after checking it against Meta's changelog.
 2. Run `make up`. Then, on the Integrations page, connect the configured test account and validate it until it is CONNECTED.
 3. Point the Meta webhook at a reachable HTTPS address of `/webhooks/whatsapp`. Locally this needs a tunnel, which is not set up.

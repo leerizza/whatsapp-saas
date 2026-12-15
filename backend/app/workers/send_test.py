@@ -61,6 +61,21 @@ def check_settings(settings: Settings, request: Request) -> tuple[str, bytes]:
     return phone_number_id, settings.suppression_hash_key.get_secret_value().encode()
 
 
+# Meta health_status codes seen so far; unknown codes are shown as they are.
+HINTS = {
+    "141006": "the payment method has an error",
+    "141010": "business verification has not passed",
+    "131000": "the business profile is incomplete (legal name, country, website)",
+}
+
+
+def _explain(reason: str | None) -> str:
+    if not reason:
+        return ""
+    hints = [f"{code}: {hint}" for code, hint in HINTS.items() if code in reason]
+    return f" Last validation: {reason}." + (f" Fix in Meta: {'; '.join(hints)}." if hints else "")
+
+
 def _account(connection: Connection, phone_number_id: str) -> UUID:
     row = connection.execute(
         text(
@@ -72,7 +87,16 @@ def _account(connection: Connection, phone_number_id: str) -> UUID:
     if row is None:
         raise Refused("This workspace has not connected the configured test account.")
     if row[1] != "CONNECTED":
-        raise Refused(f"The test account is {row[1]}; validate it until it is CONNECTED.")
+        reason = connection.execute(
+            text(
+                "SELECT last_error FROM app.outbox_jobs WHERE kind = 'VALIDATE_ACCOUNT'"
+                " AND account_id = :a AND state = 'DONE' ORDER BY updated_at DESC LIMIT 1"
+            ),
+            {"a": row[0]},
+        ).scalar()
+        raise Refused(
+            f"The test account is {row[1]}; validate it until it is CONNECTED.{_explain(reason)}"
+        )
     return UUID(str(row[0]))
 
 

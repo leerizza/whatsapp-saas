@@ -182,7 +182,8 @@ class OutboxWorker:
                 ),
                 {"status": check.status, "id": row["id"]},
             )
-            self._finish(connection, job, "DONE")
+            # The reason explains a restriction to the operator, e.g. in `make send-test`.
+            self._finish(connection, job, "DONE", check.reason and check.reason[:256])
 
     # Sending ------------------------------------------------------------------------
 
