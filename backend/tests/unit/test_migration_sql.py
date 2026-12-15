@@ -8,6 +8,21 @@ from pathlib import Path
 import pytest
 
 BACKEND = Path(__file__).parents[2]
+MESSAGING_TABLES = (
+    "whatsapp_accounts",
+    "contacts",
+    "contact_identities",
+    "contact_consents",
+    "suppressions",
+    "conversations",
+    "messages",
+    "message_attempts",
+    "message_events",
+    "webhook_events",
+    "outbox_jobs",
+    "webhook_quarantine",
+)
+TRIGGER_FUNCTIONS = {"keep_last_owner", "reject_future_consent"}
 
 
 @pytest.fixture(scope="module")
@@ -31,19 +46,23 @@ def test_every_table_has_forced_rls_and_a_policy(upgrade_sql: str) -> None:
         "workspace_invitations",
         "audit_logs",
         "idempotency_keys",
+        *MESSAGING_TABLES,
     }
     for table in tables:
         assert f"ALTER TABLE app.{table} ENABLE ROW LEVEL SECURITY" in upgrade_sql
         assert f"ALTER TABLE app.{table} FORCE ROW LEVEL SECURITY" in upgrade_sql
-        assert re.search(rf"CREATE POLICY \w+ ON app\.{table}\b[^;]*TO app_api", upgrade_sql)
+        api_policy = re.search(rf"CREATE POLICY \w+ ON app\.{table}\b[^;]*TO app_api", upgrade_sql)
+        # D11: quarantine is written only through ingest_webhook and readable by no runtime role.
+        assert bool(api_policy) == (table != "webhook_quarantine"), table
 
 
 def test_functions_pin_search_path_and_exclude_public(upgrade_sql: str) -> None:
     functions = re.findall(r"CREATE FUNCTION app\.(\w+)\(.*?AS \$\$", upgrade_sql, re.S)
-    assert len(functions) == 7
+    assert len(functions) == 11
     assert upgrade_sql.count("SET search_path = ''") == len(functions)
-    assert upgrade_sql.count("SECURITY DEFINER") == 3
-    for name in set(functions) - {"keep_last_owner"}:
+    # Five bootstrap functions in total (D2, D11).
+    assert upgrade_sql.count("SECURITY DEFINER") == 5
+    for name in set(functions) - TRIGGER_FUNCTIONS:
         assert re.search(rf"REVOKE ALL ON FUNCTION app\.{name}\(.*?\) FROM PUBLIC", upgrade_sql)
 
 
