@@ -37,6 +37,7 @@ BACKEND = Path(__file__).parents[2]
 TEST_DATABASE = "whatsapp_saas_test"
 ROLES = ("OWNER", "ADMIN", "OPERATOR", "VIEWER")
 WORKSPACE = {"name": "Toko Matriks", "category": "retail", "timezone": "Asia/Jakarta"}
+SUPPRESSION_KEY = b"test-suppression-key-0123456789abcdef"
 
 
 def required(name: str) -> str:

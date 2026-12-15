@@ -6,8 +6,9 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import SecretStr
 
-from app.api.routes import accounts, health, me, workspaces
+from app.api.routes import accounts, health, me, webhooks, workspaces
 from app.core.config import Settings, get_settings
 from app.core.errors import install_error_handlers
 from app.core.logging import CorrelationMiddleware, configure_logging
@@ -16,7 +17,12 @@ from app.db.session import Database, build_engine
 from app.repositories.accounts import SqlAccountUnitOfWork
 from app.repositories.workspaces import SqlUnitOfWork
 from app.services.accounts import AccountService
+from app.services.webhooks import WebhookConfig, WebhookReceiver
 from app.services.workspaces import WorkspaceService
+
+
+def _secret(value: SecretStr | None) -> bytes | None:
+    return None if value is None else value.get_secret_value().encode()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -50,6 +56,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.accounts = AccountService(
         SqlAccountUnitOfWork(database), settings.messaging_mode, test_account
     )
+    app.state.webhooks = WebhookReceiver(
+        database,
+        WebhookConfig(
+            mode=settings.messaging_mode,
+            app_secret=_secret(settings.meta_app_secret),
+            verify_token=_secret(settings.meta_webhook_verify_token),
+        ),
+    )
     app.state.verifier = TokenVerifier(
         JwksCache(settings.supabase_jwks_url, http),
         issuer=settings.supabase_jwt_issuer,
@@ -69,4 +83,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(me.router)
     app.include_router(workspaces.router)
     app.include_router(accounts.router)
+    app.include_router(webhooks.router)
     return app

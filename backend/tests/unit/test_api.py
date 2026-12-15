@@ -99,7 +99,7 @@ def test_implemented_routes_match_the_contract(api: Api) -> None:
         for path, item in generated["paths"].items()
         for method, operation in item.items()
     }
-    assert len(implemented) == 19
+    assert len(implemented) == 21
     for operation_id, (method, path, operation) in implemented.items():
         assert documented[operation_id][:2] == (method, path)
         success = {code for code in operation["responses"] if code.startswith("2")}

@@ -3,7 +3,7 @@
 |---|---|---|
 | Documentation baseline v1.2 | Complete | Decisions D1–D10; OpenAPI validator PASS |
 | Sprint 0 Foundation | **COMPLETE** | All required checks pass on macOS and CI; PRs #1–#3 merged on the owner's instruction. Log below |
-| Sprint 1 Messaging core | **IN_PROGRESS** | Decisions D11–D15, schema 0002 and adapters merged (#4, #7, #6). Log below |
+| Sprint 1 Messaging core | **IN_PROGRESS** | Decisions D11–D15, schema 0002, adapters, account endpoints and worker merged (#4, #7, #6, #9); webhooks in review. Log below |
 | Sprint 2–5 | NOT_STARTED | none |
 | Production / billing | NOT_AUTHORIZED | none |
 
@@ -132,9 +132,10 @@ Same macOS environment. Owner approved the plan and every proposal in it (D11–
 | ID | Status | Detail |
 |---|---|---|
 | UAT-008a | PASS | `test_whatsapp_adapters.py` |
-| UAT-010a | PASS (validation path) | Validation persists RESTRICTED; the worker then skips sends with `ACCOUNT_RESTRICTED` before the adapter (`test_outbox_worker.py`). The webhook path comes with the webhook PR |
-| UAT-011, 012 | PARTIAL | Database deduplication and quarantine pass; signature check and endpoint come with the webhook PR |
-| UAT-034 | NOT_RUN | Webhook PR |
+| UAT-010a | PASS (validation path) | Validation persists RESTRICTED; the worker then skips sends with `ACCOUNT_RESTRICTED` before the adapter (`test_outbox_worker.py`). Restriction notices by webhook (`account_update`) are deferred (D16) |
+| UAT-011 | PASS (webhook branch) | Same signed delivery posted three times: one event, one inbound message (`test_webhooks.py`) |
+| UAT-012 | PASS (webhook branch) | Wrong, missing or malformed signature and an unconfigured secret: 401 and no rows; wrong verify token: 403 |
+| UAT-034 | PASS (webhook branch) | Person without a phone number identified by BSUID, stored once; `stop` records REVOKED and a suppression; a later grant does not lift the suppression |
 | UAT-021 | BLOCKED | No authorized test credentials or test number; needs owner approval for any send |
 
 ### Unresolved risks
@@ -142,7 +143,7 @@ Same macOS environment. Owner approved the plan and every proposal in it (D11–
 - Worker identity: `app_api` with the `app.actor = 'worker'` marker. A separate `app_worker` login remains an option.
 - Graph API version, error codes and `biz_opaque_callback_data` are unverified until META_TEST is authorized.
 
-### Branch `feat/sprint-1-accounts-worker` (open PR, not merged)
+### Accounts and worker: merged as #9
 Account endpoints and the outbox worker.
 
 | Check | Command | Result |
@@ -160,13 +161,35 @@ What the tests show:
 
 Known limits: worker status changes are not audited yet (the audit policy requires a user); suppressions are not checked at dispatch yet (they arrive with opt-out in the webhook PR); budget checks belong to campaigns (Sprint 2).
 
+### Branch `feat/sprint-1-webhooks` (open PR, not merged)
+Webhook endpoint, inbound processing, opt-out and suppressions, status events. Proposed decision D16 records the choices the documents left open.
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract, generated types | `make check` | PASS (frontend types regenerated for the new 400 response) |
+| Unit and component tests | `make test` | PASS, 89 backend (20 new payload tests) and 8 frontend |
+| Integration | `make test-integration` | PASS, 74 (12 new webhook tests; worker tests updated) |
+| Browser tests | `make e2e` | PASS, 3/3 after `make up` |
+| Worker container | `make up` | Started with `SUPPRESSION_HASH_KEY` set (length checked, value not printed), 0 errors |
+| Mutation checks | One guard disabled at a time, then restored | No signature check: 2 tests FAILED. No opt-out: UAT-034 FAILED. No suppression check at dispatch: UAT-034 FAILED. No forward-only status guard: status test FAILED |
+
+What the tests show:
+- GET handshake returns the challenge as plain text only with the configured token; otherwise 403, also when no token is configured.
+- POST checks the signature on the raw body before parsing; 413 above 1 MiB; 400 for a signed non-WhatsApp body; 503 when the database fails, so Meta redelivers; unknown phone number IDs are quarantined and answered 200.
+- The worker matches senders by BSUID or phone, creates a contact without a phone number when needed, links a new BSUID after `user_changed_number` (D14), records opt-out words before storing the message (D13), and checks suppressions before every send.
+- Status events only move a message forward; a late `sent` or `failed` after `delivered` changes nothing. Our message ID in `biz_opaque_callback_data` resolves UNKNOWN. A status for a message not yet recorded is retried.
+
+Local `.env` gained `SUPPRESSION_HASH_KEY`; `make setup` now adds it to an older `.env`.
+
 ### Next approved task
-Sprint 1: webhook endpoint, inbound messages and opt-out; then the Integrations page.
+Sprint 1: the Integrations page (D15); then `make send-test` (D12, needs owner approval per run).
 
 ### Changed files
 `backend/alembic/versions/0001_foundation.py`, `frontend/e2e/foundation.spec.ts`, `docs/PROGRESS.md`.
 
 Accounts and worker branch: `backend/app/api/deps.py`, `backend/app/api/routes/accounts.py`, `backend/app/db/session.py`, `backend/app/main.py`, `backend/app/repositories/accounts.py`, `backend/app/schemas/accounts.py`, `backend/app/services/accounts.py`, `backend/app/workers/`, `backend/tests/integration/conftest.py`, `backend/tests/integration/test_accounts_api.py`, `backend/tests/integration/test_outbox_worker.py`, `backend/tests/integration/test_role_matrix.py`, `backend/tests/unit/test_api.py`, `compose.yaml`, `docs/PROGRESS.md`.
+
+Webhook branch: `.env.example`, `backend/app/api/routes/webhooks.py`, `backend/app/core/config.py`, `backend/app/core/suppression.py`, `backend/app/integrations/whatsapp/webhooks.py`, `backend/app/main.py`, `backend/app/services/webhooks.py`, `backend/app/workers/inbound.py`, `backend/app/workers/outbox.py`, `backend/tests/integration/conftest.py`, `backend/tests/integration/test_outbox_worker.py`, `backend/tests/integration/test_webhooks.py`, `backend/tests/unit/test_api.py`, `backend/tests/unit/test_webhook_payloads.py`, `compose.yaml`, `docs/API_CONTRACT.yaml`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `frontend/src/types/api.ts`, `scripts/setup.sh`.
 
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

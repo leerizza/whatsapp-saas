@@ -25,6 +25,7 @@ services:
       META_TEST_PHONE_NUMBER_ID: ${META_TEST_PHONE_NUMBER_ID:-}
       META_TEST_ACCESS_TOKEN: ${META_TEST_ACCESS_TOKEN:-}
       META_TEST_RECIPIENT_ALLOWLIST: ${META_TEST_RECIPIENT_ALLOWLIST:-}
+      SUPPRESSION_HASH_KEY: ${SUPPRESSION_HASH_KEY:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
       interval: 5s

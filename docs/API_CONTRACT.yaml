@@ -5095,6 +5095,9 @@ paths:
       responses:
         '200':
           description: Durably accepted or already persisted
+        '400':
+          description: Correctly signed, but not a WhatsApp Business Account webhook object;
+            nothing stored
         '401':
           description: Signature invalid
         '413':

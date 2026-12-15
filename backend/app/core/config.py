@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     meta_test_phone_number_id: str | None = None
     meta_test_access_token: SecretStr | None = None
     meta_test_recipient_allowlist: Annotated[tuple[str, ...], NoDecode] = ()
+    # Key for the keyed hash of suppressed identifiers. Needed by the worker in every mode;
+    # `make setup` generates one. Changing it orphans existing suppressions.
+    suppression_hash_key: SecretStr | None = Field(default=None, min_length=32)
 
     @field_validator("enable_production_send")
     @classmethod
@@ -61,6 +64,7 @@ class Settings(BaseSettings):
         "meta_test_waba_id",
         "meta_test_phone_number_id",
         "meta_test_access_token",
+        "suppression_hash_key",
         mode="before",
     )
     @classmethod
