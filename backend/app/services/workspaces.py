@@ -122,7 +122,9 @@ class WorkspaceService:
         self, principal: Principal, tenant_id: UUID, data: WorkspaceInput
     ) -> Workspace:
         with self._authorized(principal, tenant_id, OWNER_ONLY) as repo:
-            repo.update_workspace(tenant_id, data.name, data.category, data.timezone)
+            # Zero rows means the database refused the change: report it, never a false success.
+            if not repo.update_workspace(tenant_id, data.name, data.category, data.timezone):
+                raise not_found()
             repo.audit(tenant_id, "workspace.updated", "workspace", tenant_id, {})
             return self._read(repo, tenant_id)
 
@@ -158,7 +160,8 @@ class WorkspaceService:
                 stays_owner = role == "OWNER" and status == "ACTIVE"
                 if was_owner and not stays_owner and repo.count_active_owners(tenant_id) <= 1:
                     raise _last_owner()
-                repo.update_member(tenant_id, user_id, role, status)
+                if not repo.update_member(tenant_id, user_id, role, status):
+                    raise not_found()
                 repo.audit(
                     tenant_id,
                     "member.updated",
@@ -202,7 +205,12 @@ class WorkspaceService:
             repo.audit(
                 tenant_id, "invitation.created", "invitation", invitation.id, {"role": data.role}
             )
-            repo.store_response(tenant_id, operation, key, invitation.model_dump(mode="json"))
+            # The key was claimed earlier in this transaction, so it must be updated now.
+            # Otherwise roll back rather than leave an invitation with no stored response.
+            if not repo.store_response(
+                tenant_id, operation, key, invitation.model_dump(mode="json")
+            ):
+                raise RuntimeError("idempotency key row was not updated")
             return invitation
 
     def list_invitations(
