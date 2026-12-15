@@ -100,8 +100,12 @@ class FakeRepository:
         rows = [self.get_workspace(tenant_id) for tenant_id in self.store.tenants]
         return _after([dict(row) for row in rows if row], after, limit)
 
-    def update_workspace(self, tenant_id: UUID, name: str, category: str, timezone: str) -> None:
+    def update_workspace(self, tenant_id: UUID, name: str, category: str, timezone: str) -> bool:
+        # Mirrors the update_owner RLS policy: only an active owner's update reaches the row.
+        if self.member_role(tenant_id) != "OWNER":
+            return False
         self.store.tenants[tenant_id].update(name=name, category=category, timezone=timezone)
+        return True
 
     def lock_workspace(self, tenant_id: UUID) -> None:
         pass
@@ -124,8 +128,12 @@ class FakeRepository:
             for (tenant, _), row in self.store.members.items()
         )
 
-    def update_member(self, tenant_id: UUID, user_id: UUID, role: str, status: str) -> None:
+    def update_member(self, tenant_id: UUID, user_id: UUID, role: str, status: str) -> bool:
+        # Mirrors the update_owner RLS policy on tenant_members.
+        if self.member_role(tenant_id) != "OWNER" or (tenant_id, user_id) not in self.store.members:
+            return False
         self.store.members[tenant_id, user_id].update(role=role, status=status)
+        return True
 
     def has_active_member_email(self, tenant_id: UUID, email: str) -> bool:
         return any(
@@ -202,8 +210,12 @@ class FakeRepository:
 
     def store_response(
         self, tenant_id: UUID, operation: str, key: str, response: dict[str, Any]
-    ) -> None:
-        self.store.requests[tenant_id, self.me.user_id, operation, key]["response"] = response
+    ) -> bool:
+        stored = self.store.requests.get((tenant_id, self.me.user_id, operation, key))
+        if stored is None:
+            return False
+        stored["response"] = response
+        return True
 
     def audit(
         self,

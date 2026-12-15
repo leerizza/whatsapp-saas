@@ -296,3 +296,25 @@ def test_unexpected_errors_reveal_nothing(
     assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
     other = api.client.get("/health/live", headers={"Origin": "https://attacker.test"})
     assert "access-control-allow-origin" not in other.headers
+
+
+def test_refused_write_is_not_reported_as_success(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the role check in the service were bypassed, the database refusal must surface as 404."""
+    workspace_id = api.workspace("owner")
+    api.join(workspace_id, "admin", "ADMIN")
+    api.join(workspace_id, "target", "VIEWER")
+    tenant = UUID(workspace_id)
+    before = (dict(api.store.tenants[tenant]), len(api.store.audit))
+    monkeypatch.setattr("app.services.workspaces.OWNER_ONLY", frozenset({"OWNER", "ADMIN"}))
+
+    body = {**WORKSPACE, "name": "Diubah admin"}
+    response = api.call("update_workspace", "admin", path={"id": workspace_id}, json=body)
+    assert response.status_code == 404
+    target = {"id": workspace_id, "user_id": api.user("target")}
+    response = api.call("update_member", "admin", path=target, json={"role": "ADMIN"})
+    assert response.status_code == 404
+
+    assert (dict(api.store.tenants[tenant]), len(api.store.audit)) == before
+    assert api.store.members[tenant, api.user("target")]["role"] == "VIEWER"

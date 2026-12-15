@@ -40,14 +40,14 @@ class WorkspaceRepository(Protocol):
     def list_workspaces(self, after: Position | None, limit: int) -> Sequence[Row]: ...
     def update_workspace(
         self, tenant_id: UUID, name: str, category: str, timezone: str
-    ) -> None: ...
+    ) -> bool: ...
     def lock_workspace(self, tenant_id: UUID) -> None: ...
     def list_members(
         self, tenant_id: UUID, after: Position | None, limit: int
     ) -> Sequence[Row]: ...
     def get_member(self, tenant_id: UUID, user_id: UUID) -> Row | None: ...
     def count_active_owners(self, tenant_id: UUID) -> int: ...
-    def update_member(self, tenant_id: UUID, user_id: UUID, role: str, status: str) -> None: ...
+    def update_member(self, tenant_id: UUID, user_id: UUID, role: str, status: str) -> bool: ...
     def has_active_member_email(self, tenant_id: UUID, email: str) -> bool: ...
     def create_invitation(
         self, tenant_id: UUID, email: str, role: str, expires_at: datetime
@@ -64,7 +64,7 @@ class WorkspaceRepository(Protocol):
     ) -> StoredRequest | None: ...
     def store_response(
         self, tenant_id: UUID, operation: str, key: str, response: dict[str, Any]
-    ) -> None: ...
+    ) -> bool: ...
     def audit(
         self,
         tenant_id: UUID,
@@ -122,6 +122,11 @@ class SqlWorkspaceRepository:
 
     def _run(self, sql: str, **params: Any) -> None:
         self._connection.execute(text(sql), params)
+
+    def _changed(self, sql: str, **params: Any) -> bool:
+        """Runs a write meant for exactly one row. False when RLS or a missing row stopped it."""
+        result = self._connection.execute(text(sql), params)
+        return result.rowcount == 1
 
     # Profiles -----------------------------------------------------------------
 
@@ -190,8 +195,8 @@ class SqlWorkspaceRepository:
             **params,
         )
 
-    def update_workspace(self, tenant_id: UUID, name: str, category: str, timezone: str) -> None:
-        self._run(
+    def update_workspace(self, tenant_id: UUID, name: str, category: str, timezone: str) -> bool:
+        return self._changed(
             "UPDATE app.tenants SET name = :name, category = :category, timezone = :timezone,"
             " updated_at = now() WHERE id = :tenant_id",
             tenant_id=tenant_id,
@@ -235,9 +240,9 @@ class SqlWorkspaceRepository:
             )
         )
 
-    def update_member(self, tenant_id: UUID, user_id: UUID, role: str, status: str) -> None:
+    def update_member(self, tenant_id: UUID, user_id: UUID, role: str, status: str) -> bool:
         try:
-            self._run(
+            return self._changed(
                 "UPDATE app.tenant_members SET role = :role, status = :status, updated_at = now()"
                 " WHERE tenant_id = :tenant_id AND user_id = :user_id",
                 tenant_id=tenant_id,
@@ -380,8 +385,8 @@ class SqlWorkspaceRepository:
 
     def store_response(
         self, tenant_id: UUID, operation: str, key: str, response: dict[str, Any]
-    ) -> None:
-        self._run(
+    ) -> bool:
+        return self._changed(
             "UPDATE app.idempotency_keys SET response = CAST(:response AS jsonb),"
             " updated_at = now() WHERE tenant_id = :tenant_id AND actor_user_id = :actor"
             " AND operation = :operation AND key = :key",
