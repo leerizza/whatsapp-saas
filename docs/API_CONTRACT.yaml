@@ -1,17 +1,223 @@
 openapi: 3.1.0
 info:
   title: WhatsApp Campaign & Automation Platform API
-  version: 1.1.0
+  version: 1.2.0
   description: Draft PoC/MVP contract. Production disabled; commercial billing/onboarding deferred. Workspace header
     is context only, never authorization. Error responses are normalized. Async 202 is acceptance of job, not delivery.
     Idempotency key reuse with different payload yields 409. JSON objects marked generic are extension points requiring
-    domain validation and sprint-specific refinement before implementation.
+    domain validation and sprint-specific refinement before implementation. For /workspaces/{id} routes the X-Workspace-ID
+    header must equal the path ID (400 otherwise); non-members receive 404 and members without the required role
+    receive 403.
 servers:
 - url: http://localhost:8000
   description: Local development only
 security:
 - BearerAuth: []
 paths:
+  /api/v1/me:
+    get:
+      operationId: get_me
+      summary: Current user
+      description: Profile of the authenticated user. Creates the profile row on first use.
+      x-roles: AUTHENTICATED
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict or stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/invitations:
+    get:
+      operationId: list_my_invitations
+      summary: List my pending invitations
+      description: Pending, unexpired invitations addressed to the caller's confirmed email.
+      x-roles: AUTHENTICATED
+      parameters:
+      - name: cursor
+        in: query
+        schema:
+          type: string
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyInvitationPage'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict or stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/me/invitations/{id}/accept:
+    post:
+      operationId: accept_invitation
+      summary: Accept invitation
+      description: Only the confirmed, invited email can accept. Unknown, expired, cancelled or other users' invitations
+        return 404.
+      x-roles: AUTHENTICATED
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workspace'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict or stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/workspaces:
     get:
       operationId: list_workspaces
@@ -367,7 +573,8 @@ paths:
     post:
       operationId: invite_member
       summary: Invite member
-      description: Tenant-scoped operation; authorization and validation required.
+      description: Creates a pending invitation. No email is sent; the invitee accepts in the application after
+        signing in with the invited, confirmed email.
       x-roles: OWNER
       parameters:
       - name: id
@@ -377,12 +584,12 @@ paths:
       - $ref: '#/components/parameters/Workspace'
       - $ref: '#/components/parameters/Idempotency'
       responses:
-        '202':
+        '201':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Ack'
+                $ref: '#/components/schemas/Invitation'
         '400':
           description: Invalid request
           content:
@@ -441,7 +648,7 @@ paths:
     patch:
       operationId: update_member
       summary: Update member
-      description: Tenant-scoped operation; authorization and validation required.
+      description: Changes role or status. Demoting or revoking the last active owner returns 409.
       x-roles: OWNER
       parameters:
       - name: id
@@ -514,6 +721,161 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/MemberUpdate'
+  /api/v1/workspaces/{id}/invitations:
+    get:
+      operationId: list_invitations
+      summary: List invitations
+      description: Pending, unexpired invitations of the workspace.
+      x-roles: OWNER
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: '#/components/parameters/Workspace'
+      - name: cursor
+        in: query
+        schema:
+          type: string
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationPage'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict or stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/workspaces/{id}/invitations/{invitation_id}:
+    delete:
+      operationId: cancel_invitation
+      summary: Cancel invitation
+      description: Cancels a pending invitation. An invitation that is no longer pending returns 409.
+      x-roles: OWNER
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: invitation_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: '#/components/parameters/Workspace'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict or stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/whatsapp/accounts:
     get:
       operationId: list_accounts
@@ -582,8 +944,8 @@ paths:
     post:
       operationId: connect_account
       summary: Connect account
-      description: Mode selected by server; no arbitrary recipient lists or production mode. Access token write-only;
-        optional in MOCK.
+      description: Mode and credentials are selected by the server. Tenants cannot submit provider tokens in this
+        package; no production mode.
       x-roles: OWNER
       parameters:
       - $ref: '#/components/parameters/Workspace'
@@ -653,74 +1015,6 @@ paths:
     post:
       operationId: validate_account
       summary: Validate account
-      description: Tenant-scoped operation; authorization and validation required.
-      x-roles: OWNER
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema: *id001
-      - $ref: '#/components/parameters/Workspace'
-      - $ref: '#/components/parameters/Idempotency'
-      responses:
-        '202':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Ack'
-        '400':
-          description: Invalid request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Unauthenticated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '409':
-          description: Conflict or stale revision
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '422':
-          description: Validation error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: Rate limited
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: Temporarily unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /api/v1/whatsapp/accounts/{id}/sync-templates:
-    post:
-      operationId: sync_templates_account
-      summary: Sync templates account
       description: Tenant-scoped operation; authorization and validation required.
       x-roles: OWNER
       parameters:
@@ -1136,19 +1430,19 @@ paths:
                 full_name: &id013
                   type: string
                   maxLength: 150
-                phone_number: &id014
+                phone_number:
                   type: string
                   pattern: ^\+[1-9][0-9]{6,14}$
-                external_reference: &id015
+                external_reference: &id014
                   type:
                   - string
                   - 'null'
-                email: &id016
+                email: &id015
                   type:
                   - string
                   - 'null'
                   format: email
-                status: &id017
+                status: &id016
                   type: string
                   enum:
                   - ACTIVE
@@ -1156,7 +1450,7 @@ paths:
                 custom_attributes: &id008
                   type: object
                   additionalProperties: true
-                tags: &id018
+                tags: &id017
                   type: array
                   items:
                     type: string
@@ -1231,7 +1525,7 @@ paths:
     post:
       operationId: grant_consent
       summary: Grant consent
-      description: Tenant-scoped operation; authorization and validation required.
+      description: Appends a consent grant. occurred_at must not be in the future.
       x-roles: OWNER,ADMIN
       parameters:
       - name: id
@@ -1305,7 +1599,8 @@ paths:
     post:
       operationId: revoke_consent
       summary: Revoke consent
-      description: Tenant-scoped operation; authorization and validation required.
+      description: Records an opt-out for all purposes. Operators may record opt-outs but never grants. occurred_at
+        must not be in the future.
       x-roles: OWNER,ADMIN,OPERATOR
       parameters:
       - name: id
@@ -1647,6 +1942,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '413':
+          description: File too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       requestBody:
         required: true
         content:
@@ -1658,7 +1959,7 @@ paths:
       operationId: get_import
       summary: Get import
       description: Tenant-scoped operation; authorization and validation required.
-      x-roles: OWNER,ADMIN,OPERATOR
+      x-roles: OWNER,ADMIN
       parameters:
       - name: id
         in: path
@@ -2839,7 +3140,7 @@ paths:
     post:
       operationId: validate_campaign
       summary: Validate campaign
-      description: Tenant-scoped operation; authorization and validation required.
+      description: 'Validates the draft and returns the preview: eligible audience, exclusions, samples and quote.'
       x-roles: OWNER,ADMIN,OPERATOR
       parameters:
       - name: id
@@ -2848,79 +3149,6 @@ paths:
         schema: *id001
       - $ref: '#/components/parameters/Workspace'
       - $ref: '#/components/parameters/Idempotency'
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CampaignPreview'
-        '400':
-          description: Invalid request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Unauthenticated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Forbidden
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '409':
-          description: Conflict or stale revision
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '422':
-          description: Validation error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '429':
-          description: Rate limited
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: Temporarily unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RevisionInput'
-  /api/v1/campaigns/{id}/preview:
-    post:
-      operationId: preview_campaign
-      summary: Preview campaign
-      description: Tenant-scoped operation; authorization and validation required.
-      x-roles: OWNER,ADMIN,OPERATOR
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema: *id001
-      - $ref: '#/components/parameters/Workspace'
       responses:
         '200':
           description: Success
@@ -3360,8 +3588,8 @@ paths:
     post:
       operationId: reopen_campaign
       summary: Reopen campaign
-      description: Requires allowed transition and current revision; start/resume only approved scope. Cancel cannot
-        recall accepted messages.
+      description: READY or SCHEDULED to DRAFT, only while no message intent exists for the campaign; 409 otherwise.
+        Prevents a second send to the same contact.
       x-roles: OWNER,ADMIN,OPERATOR
       parameters:
       - name: id
@@ -4949,12 +5177,21 @@ components:
           enum:
           - ACTIVE
           - SUSPENDED
+        role:
+          type: string
+          enum:
+          - OWNER
+          - ADMIN
+          - OPERATOR
+          - VIEWER
+          description: Caller's role in this workspace.
       required:
       - id
       - name
       - category
       - timezone
       - status
+      - role
       additionalProperties: false
     MemberInput:
       type: object
@@ -4986,9 +5223,8 @@ components:
           enum:
           - ACTIVE
           - REVOKED
-      required:
-      - status
       additionalProperties: false
+      minProperties: 1
     Member:
       type: object
       properties:
@@ -5002,10 +5238,21 @@ components:
           - VIEWER
         status:
           type: string
+          enum:
+          - ACTIVE
+          - REVOKED
+        email:
+          type: string
+          format: email
+        display_name:
+          type:
+          - string
+          - 'null'
       required:
       - user_id
       - role
       - status
+      - email
       additionalProperties: false
     AccountInput:
       type: object
@@ -5014,9 +5261,6 @@ components:
           type: string
         phone_number_id:
           type: string
-        access_token:
-          type: string
-          writeOnly: true
         label:
           type: string
       required:
@@ -5072,12 +5316,17 @@ components:
       properties:
         id: *id001
         full_name: *id013
-        phone_number: *id014
-        external_reference: *id015
-        email: *id016
-        status: *id017
+        phone_number:
+          type:
+          - string
+          - 'null'
+          pattern: ^\+[1-9][0-9]{6,14}$
+          description: Null when the provider identifies the person without a phone number.
+        external_reference: *id014
+        email: *id015
+        status: *id016
         custom_attributes: *id008
-        tags: *id018
+        tags: *id017
         consent_status:
           type: string
           enum:
@@ -5095,9 +5344,9 @@ components:
     GroupInput:
       type: object
       properties:
-        name: &id019
+        name: &id018
           type: string
-        description: &id020
+        description: &id019
           type: string
       required:
       - name
@@ -5106,8 +5355,8 @@ components:
       type: object
       properties:
         id: *id001
-        name: *id019
-        description: *id020
+        name: *id018
+        description: *id019
       required:
       - id
       - name
@@ -5242,17 +5491,17 @@ components:
       type: object
       properties:
         account_id: *id001
-        name: &id021
+        name: &id020
           type: string
-        language: &id022
+        language: &id021
           type: string
-        category: &id023
+        category: &id022
           type: string
           enum:
           - UTILITY
           - MARKETING
           - AUTHENTICATION
-        components: &id024
+        components: &id023
           type: array
           items: *id008
       required:
@@ -5267,10 +5516,10 @@ components:
       properties:
         id: *id001
         account_id: *id001
-        name: *id021
-        language: *id022
-        category: *id023
-        components: *id024
+        name: *id020
+        language: *id021
+        category: *id022
+        components: *id023
         version_id: *id001
         version:
           type: integer
@@ -5294,29 +5543,29 @@ components:
     CampaignInput:
       type: object
       properties:
-        name: &id025
+        name: &id024
           type: string
         account_id: *id001
         template_version_id: *id001
-        purpose: &id026
+        purpose: &id025
           type: string
           enum:
           - APPOINTMENT
           - ORDER_UPDATE
           - CUSTOMER_CARE
           - CONSENTED_MARKETING
-        group_ids: &id027
+        group_ids: &id026
           type: array
           items: *id001
         audience_filter: *id008
-        variable_mapping: &id028
+        variable_mapping: &id027
           type: object
           additionalProperties:
             type: string
-        budget_minor: &id029
+        budget_minor: &id028
           type: integer
           minimum: 0
-        currency: &id030
+        currency: &id029
           type: string
           pattern: ^[A-Z]{3}$
       required:
@@ -5333,15 +5582,15 @@ components:
       type: object
       properties:
         id: *id001
-        name: *id025
+        name: *id024
         account_id: *id001
         template_version_id: *id001
-        purpose: *id026
-        group_ids: *id027
+        purpose: *id025
+        group_ids: *id026
         audience_filter: *id008
-        variable_mapping: *id028
-        budget_minor: *id029
-        currency: *id030
+        variable_mapping: *id027
+        budget_minor: *id028
+        currency: *id029
         status:
           type: string
           enum:
@@ -5373,8 +5622,8 @@ components:
       type: object
       properties:
         quote_id: *id001
-        currency: *id030
-        estimated_minor: &id036
+        currency: *id029
+        estimated_minor: &id035
           type:
           - integer
           - 'null'
@@ -5384,7 +5633,7 @@ components:
           - string
           - 'null'
         expires_at: *id005
-        is_mock: &id031
+        is_mock: &id030
           type: boolean
       required:
       - quote_id
@@ -5400,8 +5649,8 @@ components:
           type: integer
         preview_hash:
           type: string
-        eligible_count: *id029
-        excluded_count: *id029
+        eligible_count: *id028
+        excluded_count: *id028
         exclusions:
           type: array
           items: *id008
@@ -5426,7 +5675,7 @@ components:
         preview_hash:
           type: string
         quote_id: *id001
-        approved_budget_minor: *id029
+        approved_budget_minor: *id028
       required:
       - revision
       - preview_hash
@@ -5513,7 +5762,7 @@ components:
           - string
           - 'null'
           format: date-time
-        unread_count: *id029
+        unread_count: *id028
         assigned_user_id:
           type:
           - string
@@ -5597,24 +5846,21 @@ components:
     AutomationInput:
       type: object
       properties:
-        name: &id032
+        name: &id031
           type: string
-        trigger_type: &id033
+        trigger_type: &id032
           type: string
           enum:
           - CONTACT_CREATED
           - CONTACT_UPDATED
-          - BOOKING_CREATED
-          - APPOINTMENT_UPCOMING
-          - ORDER_STATUS_CHANGED
           - REPLY_RECEIVED
-        conditions: &id034
+        conditions: &id033
           type: array
           items: *id008
-        actions: &id035
+        actions: &id034
           type: array
           items: *id008
-        enabled: *id031
+        enabled: *id030
       required:
       - name
       - trigger_type
@@ -5626,11 +5872,11 @@ components:
       type: object
       properties:
         id: *id001
-        name: *id032
-        trigger_type: *id033
-        conditions: *id034
-        actions: *id035
-        enabled: *id031
+        name: *id031
+        trigger_type: *id032
+        conditions: *id033
+        actions: *id034
+        enabled: *id030
         revision:
           type: integer
       required:
@@ -5645,18 +5891,18 @@ components:
         as_of: *id005
         period_start: *id005
         period_end: *id005
-        contacts: *id029
-        eligible: *id029
-        active_campaigns: *id029
-        queued: *id029
-        accepted: *id029
-        sent: *id029
-        delivered: *id029
-        read: *id029
-        failed: *id029
-        skipped: *id029
-        unknown: *id029
-        unique_replies: *id029
+        contacts: *id028
+        eligible: *id028
+        active_campaigns: *id028
+        queued: *id028
+        accepted: *id028
+        sent: *id028
+        delivered: *id028
+        read: *id028
+        failed: *id028
+        skipped: *id028
+        unknown: *id028
+        unique_replies: *id028
         delivery_rate:
           type:
           - number
@@ -5681,9 +5927,9 @@ components:
           - 'null'
           minimum: 0
           maximum: 1
-        estimated_minor: *id036
-        actual_minor: *id036
-        currency: *id030
+        estimated_minor: *id035
+        actual_minor: *id035
+        currency: *id029
         attribution_rule:
           type: string
       required:
@@ -5700,11 +5946,11 @@ components:
     Usage:
       type: object
       properties:
-        currency: *id030
-        estimated_minor: *id036
-        actual_minor: *id036
-        reserved_minor: *id029
-        limit_minor: *id029
+        currency: *id029
+        estimated_minor: *id035
+        actual_minor: *id035
+        reserved_minor: *id028
+        limit_minor: *id028
         period_start: *id005
         period_end: *id005
       required:
@@ -5717,8 +5963,8 @@ components:
     LimitInput:
       type: object
       properties:
-        limit_minor: *id029
-        currency: *id030
+        limit_minor: *id028
+        currency: *id029
         frequency_cap:
           type: integer
           minimum: 1
@@ -5933,3 +6179,116 @@ components:
       - items
       - next_cursor
       additionalProperties: false
+    Me:
+      type: object
+      additionalProperties: false
+      required:
+      - user_id
+      - email
+      - messaging_mode
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        display_name:
+          type:
+          - string
+          - 'null'
+        messaging_mode:
+          type: string
+          enum:
+          - MOCK
+          - META_TEST
+          description: Server-selected mode, for display only.
+    Invitation:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - email
+      - role
+      - status
+      - expires_at
+      - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum:
+          - ADMIN
+          - OPERATOR
+          - VIEWER
+        status:
+          type: string
+          enum:
+          - PENDING
+          - ACCEPTED
+          - CANCELLED
+          - EXPIRED
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+    MyInvitation:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - workspace_name
+      - role
+      - expires_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        workspace_name:
+          type: string
+        role:
+          type: string
+          enum:
+          - ADMIN
+          - OPERATOR
+          - VIEWER
+        expires_at:
+          type: string
+          format: date-time
+    InvitationPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invitation'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+    MyInvitationPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyInvitation'
+        next_cursor:
+          type:
+          - string
+          - 'null'

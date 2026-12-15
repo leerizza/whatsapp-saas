@@ -1,5 +1,5 @@
 # WhatsApp Campaign & Automation Platform
-Development documentation package • v1.1 • 15 December 2026
+Development documentation package • v1.2 • 15 December 2026
 
 This repository seed contains specifications, not a runnable application. Product name is a working title. React + Vite / FastAPI / Supabase PostgreSQL is fixed. Default mode: MOCK; no real messages or real customer data.
 

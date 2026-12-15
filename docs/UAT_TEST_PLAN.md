@@ -10,9 +10,11 @@ All scenarios NOT_RUN. Use local disposable DB, synthetic contacts, fake clock a
 | UAT-005 | 2 | FR-05 | Invalid phone/ambiguous region and bad file | Row errors; valid rows retained; malformed/oversized file rejected |
 | UAT-006 | 2/3 | FR-04/08 | Contact without consent or forbidden purpose | Launch/dispatch denied; no network call |
 | UAT-007 | 2/3 | FR-07 | Rejected or paused template | No live send; actionable error |
-| UAT-008 | 1/3 | FR-09/16 | 700 synthetic recipients, MOCK network spy | All expected mock outcomes; zero provider requests |
+| UAT-008a | 1 | FR-16 | 700 synthetic sends directly through the MOCK adapter with network spy | All expected mock outcomes; zero provider requests |
+| UAT-008b | 3 | FR-09/16 | Full campaign to 700 synthetic recipients in MOCK | All expected mock outcomes; zero provider requests |
 | UAT-009 | 3 | FR-09 | Mock 429 then success | Capped controlled backoff; no policy error retry |
-| UAT-010 | 1/3 | FR-03/09 | Simulated account restricted mid-run | No new dispatch; affected queue paused |
+| UAT-010a | 1 | FR-03 | Simulated account becomes restricted | Account RESTRICTED; adapter refuses new sends |
+| UAT-010b | 3 | FR-03/09 | Account restricted mid-campaign | No new dispatch; affected queue paused |
 | UAT-011 | 1 | FR-09 | Duplicate signed webhook event | One normalized event and one logical update |
 | UAT-012 | 1 | FR-09 | Bad signature or verification token | Request rejected, no persistence/processing of untrusted data |
 | UAT-013 | 3 | FR-08 | Opt-out after scheduling | Pending recipient skipped; no provider call |
@@ -31,6 +33,14 @@ All scenarios NOT_RUN. Use local disposable DB, synthetic contacts, fake clock a
 | UAT-026 | 4 | FR-12 | No accepted/delivered rows and mixed outcomes | Null denominator, count unique messages, estimates distinct from actual |
 | UAT-027 | 5 | FR-11 | Repeated automation trigger + opt-out | Idempotent execution; no loops; stop/budget conditions enforced |
 | UAT-028 | 5 | FR-05/09 | 10k synthetic rows/campaign and restore drill | Record measured time, hardware, no network, RPO/RTO result |
+| UAT-029 | 0 | FR-01 | Invitation: correct email, other email, expired, cancelled, repeated request | Only the confirmed, invited email can accept; repeated key returns the same result, different payload 409 |
+| UAT-030 | 0 | FR-02 | Demote or revoke the last owner, including two simultaneous requests | 409; an active owner always remains |
+| UAT-031 | 0 | FR-02 | Every Sprint 0 endpoint with all four roles | Matches the SECURITY matrix and contract roles |
+| UAT-032 | 0 | FR-01 | Register, confirm, sign out, reset password with local mail capture | Works; unknown emails are not revealed |
+| UAT-033 | 0 | FR-16 | Start with an unknown mode or production sending enabled | Process refuses to start |
+| UAT-034 | 1 | FR-04 | Signed inbound message without phone number, then opt-out word | Stored once; person identified and opt-out recorded |
+| UAT-035 | 2 | FR-04 | Consent grant dated in the future, or older than an opt-out | Future date rejected; opt-out remains in force |
+| UAT-036 | 3 | FR-09/13 | Frequency cap and quiet hours reached | Send skipped or deferred with a clear reason; no provider call |
 
 ## Release checklist
 All applicable P0 cases pass; report P1 deferrals. Critical authorization, consent, budget, restriction and duplicate-send cases are blockers. Test direct Data API grants and RLS with two tenants plus unauthenticated/worker roles. Run dependency/secret scan and verify no production credentials in CI. Record benchmark configuration, not just target. Evidence template: ID, commit, environment, fixture, command, actual result, PASS/FAIL/BLOCKED, artifact, reviewer. Production requires separate approval and actual authorized provider test evidence.

@@ -1,11 +1,13 @@
 # ERD and Logical Data Dictionary
-v1.1 — logical specification, not a migration. Phase 2 billing tables are deferred.
+v1.2 — logical specification, not a migration. `subscription_plans`, `subscriptions` and `invoices` are Phase 2 and must not be created earlier. Sprint 0 creates only `profiles`, `tenants`, `tenant_members`, `workspace_invitations`, `audit_logs` and `idempotency_keys`.
 
 ## Core relationships (Mermaid)
 ```mermaid
 erDiagram
   tenants ||--o{ tenant_members : owns
   profiles ||--o{ tenant_members : user_id
+  tenants ||--o{ workspace_invitations : owns
+  profiles ||--o{ workspace_invitations : invited_by
   tenants ||--o{ whatsapp_accounts : owns
   tenants ||--o{ account_credentials : owns
   whatsapp_accounts ||--o{ account_credentials : account_id
@@ -16,6 +18,10 @@ erDiagram
   contacts ||--o{ contact_group_members : contact_id
   tenants ||--o{ contact_consents : owns
   contacts ||--o{ contact_consents : contact_id
+  tenants ||--o{ contact_identities : owns
+  contacts ||--o{ contact_identities : contact_id
+  whatsapp_accounts ||--o{ contact_identities : account_id
+  tenants ||--o{ suppressions : owns
   tenants ||--o{ import_jobs : owns
   tenants ||--o{ import_job_errors : owns
   import_jobs ||--o{ import_job_errors : job_id
@@ -28,6 +34,11 @@ erDiagram
   tenants ||--o{ campaigns : owns
   whatsapp_accounts ||--o{ campaigns : account_id
   template_versions ||--o{ campaigns : template_version_id
+  tenants ||--o{ campaign_groups : owns
+  campaigns ||--o{ campaign_groups : campaign_id
+  contact_groups ||--o{ campaign_groups : group_id
+  tenants ||--o{ campaign_quotes : owns
+  campaigns ||--o{ campaign_quotes : campaign_id
   tenants ||--o{ campaign_recipients : owns
   campaigns ||--o{ campaign_recipients : campaign_id
   contacts ||--o{ campaign_recipients : contact_id
@@ -39,6 +50,8 @@ erDiagram
   contacts ||--o{ messages : contact_id
   conversations ||--o{ messages : conversation_id
   campaign_recipients ||--o{ messages : campaign_recipient_id
+  tenants ||--o{ message_attempts : owns
+  messages ||--o{ message_attempts : message_id
   tenants ||--o{ message_events : owns
   messages ||--o{ message_events : message_id
   tenants ||--o{ conversation_notes : owns
@@ -61,6 +74,8 @@ erDiagram
   subscriptions ||--o{ invoices : subscription_id
   tenants ||--o{ audit_logs : owns
   tenants ||--o{ idempotency_keys : owns
+  tenants ||--o{ export_jobs : owns
+  tenants ||--o{ deletion_requests : owns
   tenants ||--o{ tasks : owns
   contacts ||--o{ tasks : contact_id
   automation_runs ||--o{ tasks : automation_run_id
@@ -73,12 +88,15 @@ All tenant tables have `id UUID PK`, `tenant_id UUID NOT NULL FK tenants(id)`, `
 
 | Table | Scope | Additional columns and constraints | FK references |
 |---|---|---|---|
-| `profiles` | global | user_id UUID PK (auth.users), display_name, created_at, updated_at | — |
+| `profiles` | global | user_id UUID PK (Supabase Auth user ID, no physical FK), email, display_name nullable, created_at, updated_at | — |
 | `tenants` | global | id UUID PK, name, category, timezone, status, created_at, updated_at | — |
-| `tenant_members` | tenant | user_id UUID, role, status, invited_at; UNIQUE(tenant_id,user_id) | user_id → profiles |
-| `whatsapp_accounts` | tenant | waba_id text, phone_number_id text, mode, status, last_verified_at, webhook_status; UNIQUE(mode,phone_number_id) globally (mock IDs synthetic) | — |
+| `tenant_members` | tenant | user_id UUID, role OWNER/ADMIN/OPERATOR/VIEWER, status ACTIVE/REVOKED; UNIQUE(tenant_id,user_id); a tenant always keeps one active owner | user_id → profiles |
+| `workspace_invitations` | tenant | email (lowercase), role ADMIN/OPERATOR/VIEWER, status PENDING/ACCEPTED/CANCELLED/EXPIRED, invited_by, expires_at, accepted_by nullable, accepted_at nullable; partial UNIQUE(tenant_id,email) while PENDING | invited_by, accepted_by → profiles |
+| `whatsapp_accounts` | tenant | label, waba_id text, phone_number_id text, mode, status, last_verified_at, webhook_status; UNIQUE(mode,phone_number_id) globally (mock IDs synthetic) | — |
 | `account_credentials` | tenant | account_id UUID, ciphertext bytea, nonce bytea, key_version, rotated_at; UNIQUE(tenant_id,account_id) | account_id → whatsapp_accounts |
-| `contacts` | tenant | full_name, phone_e164, external_reference nullable, email nullable, status, custom_attributes JSONB, tags text[], last_interaction_at, archived_at; UNIQUE(tenant_id,phone_e164), partial UNIQUE(tenant_id,external_reference) | — |
+| `contacts` | tenant | full_name, phone_e164 nullable, external_reference nullable, email nullable, status, custom_attributes JSONB, tags text[], last_interaction_at, archived_at; partial UNIQUE(tenant_id,phone_e164), partial UNIQUE(tenant_id,external_reference) | — |
+| `contact_identities` | tenant | contact_id, account_id, kind PHONE/PROVIDER_USER_ID, value, first_seen_at, last_seen_at; UNIQUE(tenant_id,account_id,kind,value) | contact_id → contacts, account_id → whatsapp_accounts |
+| `suppressions` | tenant | identifier_hash (keyed hash), reason, occurred_at; UNIQUE(tenant_id,identifier_hash); survives contact deletion | — |
 | `contact_groups` | tenant | name, description; UNIQUE(tenant_id,name) | — |
 | `contact_group_members` | tenant | group_id, contact_id; UNIQUE(tenant_id,group_id,contact_id) | group_id → contact_groups, contact_id → contacts |
 | `contact_consents` | tenant | contact_id, channel, scope, action GRANTED/REVOKED, source, evidence_ref nullable, occurred_at; append-only | contact_id → contacts |
@@ -87,27 +105,35 @@ All tenant tables have `id UUID PK`, `tenant_id UUID NOT NULL FK tenants(id)`, `
 | `reconciliation_jobs` | tenant | import_job_id, matching_key, state, preview_version, changes JSONB, committed_at | import_job_id → import_jobs |
 | `templates` | tenant | account_id, name, language, category, archived_at; UNIQUE(tenant_id,account_id,name,language) | account_id → whatsapp_accounts |
 | `template_versions` | tenant | template_id, version int, provider_template_id nullable, components JSONB, status, provider_status_raw, synced_at; UNIQUE(tenant_id,template_id,version) | template_id → templates |
-| `campaigns` | tenant | account_id, template_version_id, name, purpose, status, revision, audience_filter JSONB, variable_mapping JSONB, schedule_at, preview_hash, quote JSONB, currency, budget_minor bigint, approved_by nullable, approved_at nullable | account_id → whatsapp_accounts, template_version_id → template_versions |
+| `campaigns` | tenant | account_id, template_version_id, name, purpose, status, revision, audience_filter JSONB, variable_mapping JSONB, schedule_at, preview_hash, currency, budget_minor bigint, approved_by nullable, approved_at nullable | account_id → whatsapp_accounts, template_version_id → template_versions |
+| `campaign_groups` | tenant | campaign_id, group_id; UNIQUE(tenant_id,campaign_id,group_id) | campaign_id → campaigns, group_id → contact_groups |
+| `campaign_quotes` | tenant | campaign_id, revision, currency, estimated_minor nullable, rate_version, recipient_count, expires_at, is_mock | campaign_id → campaigns |
 | `campaign_recipients` | tenant | campaign_id, contact_id, snapshot_revision, variables JSONB, eligibility, skip_reason; UNIQUE(tenant_id,campaign_id,contact_id,snapshot_revision) | campaign_id → campaigns, contact_id → contacts |
 | `conversations` | tenant | account_id, contact_id, assigned_user_id nullable, status, last_inbound_at, last_read_at, tags text[]; UNIQUE(tenant_id,account_id,contact_id) | account_id → whatsapp_accounts, contact_id → contacts |
-| `messages` | tenant | account_id, contact_id, conversation_id nullable, campaign_recipient_id nullable, direction, status, provider_message_id nullable, payload JSONB, sent_at nullable, attempt_count, last_error_code; partial UNIQUE(tenant_id,campaign_recipient_id) for outbound; partial UNIQUE(account_id,provider_message_id) | account_id → whatsapp_accounts, contact_id → contacts, conversation_id → conversations, campaign_recipient_id → campaign_recipients |
+| `messages` | tenant | account_id, contact_id, conversation_id nullable, campaign_id nullable, campaign_recipient_id nullable, direction, status, provider_message_id nullable, payload JSONB, sent_at nullable, attempt_count, last_error_code; partial UNIQUE(tenant_id,campaign_recipient_id) and partial UNIQUE(tenant_id,campaign_id,contact_id) for outbound; partial UNIQUE(account_id,provider_message_id) | account_id → whatsapp_accounts, contact_id → contacts, conversation_id → conversations, campaign_recipient_id → campaign_recipients |
+| `message_attempts` | tenant | message_id, attempt_no, started_at, finished_at nullable, outcome nullable ACCEPTED/REJECTED/UNKNOWN, error_code nullable; UNIQUE(tenant_id,message_id,attempt_no); committed before the provider call | message_id → messages |
 | `message_events` | tenant | message_id, event_key, type, occurred_at, received_at, details JSONB; UNIQUE(tenant_id,event_key); append-only | message_id → messages |
 | `conversation_notes` | tenant | conversation_id, author_user_id, body, created_at | conversation_id → conversations |
 | `automation_rules` | tenant | name, trigger_type, conditions JSONB, actions JSONB, enabled, revision | — |
 | `automation_runs` | tenant | rule_id, trigger_key, state, outcome JSONB; UNIQUE(tenant_id,rule_id,trigger_key) | rule_id → automation_rules |
 | `webhook_events` | tenant | account_id, event_key, payload JSONB, processing_state, received_at, processed_at; UNIQUE(tenant_id,account_id,event_key) | account_id → whatsapp_accounts |
+| `webhook_quarantine` | global | id UUID PK, payload JSONB, reason, received_at, expires_at; operations role only | — |
 | `outbox_jobs` | tenant | message_id nullable, webhook_event_id nullable, kind, state, available_at, lease_until, attempts, dedup_key; UNIQUE(tenant_id,dedup_key) | message_id → messages, webhook_event_id → webhook_events |
 | `usage_records` | tenant | message_id, kind RESERVE/RELEASE/ACTUAL, amount_minor bigint, currency, pricing_rate_id nullable, source_ref, event_key; UNIQUE(tenant_id,event_key) | message_id → messages, pricing_rate_id → pricing_rates |
-| `workspace_limits` | tenant | period_start, period_end, currency, limit_minor, frequency_cap, timezone, quiet_hours JSONB; UNIQUE(tenant_id,period_start,currency) | — |
-| `pricing_rates` | global | id UUID PK, country, category, currency, amount_minor bigint, effective_from, effective_to, source_ref, mode; prevent overlapping effective intervals | — |
-| `subscription_plans` | global | id UUID PK, code UNIQUE, name, price_minor, currency, entitlements JSONB, active | — |
-| `subscriptions` | tenant | plan_id, state, period_start, period_end, external_ref; at most one active subscription | plan_id → subscription_plans |
-| `invoices` | tenant | subscription_id, amount_minor, currency, state, provider_ref, issued_at, paid_at nullable | subscription_id → subscriptions |
+| `workspace_limits` | tenant | period_start, period_end, currency, limit_minor, reserved_minor, settled_minor, frequency_cap, timezone, quiet_hours JSONB; UNIQUE(tenant_id,period_start,currency) | — |
+| `pricing_rates` | global | id UUID PK, country, category, currency, amount numeric(18,6), version, effective_from, effective_to, source_ref, mode; prevent overlapping effective intervals | — |
+| `subscription_plans` (Phase 2) | global | id UUID PK, code UNIQUE, name, price_minor, currency, entitlements JSONB, active | — |
+| `subscriptions` (Phase 2) | tenant | plan_id, state, period_start, period_end, external_ref; at most one active subscription | plan_id → subscription_plans |
+| `invoices` (Phase 2) | tenant | subscription_id, amount_minor, currency, state, provider_ref, issued_at, paid_at nullable | subscription_id → subscriptions |
 | `audit_logs` | tenant | actor_user_id nullable, action, resource_type, resource_id, correlation_id, redacted_metadata JSONB, occurred_at; append-only | — |
-| `idempotency_keys` | tenant | actor_user_id, operation, key, request_hash, response_ref, expires_at; UNIQUE(tenant_id,actor_user_id,operation,key) | — |
+| `idempotency_keys` | tenant | actor_user_id, operation, key, request_hash, response JSONB nullable, expires_at; UNIQUE(tenant_id,actor_user_id,operation,key) | — |
+| `export_jobs` | tenant | requested_by, report_type, format, filters JSONB, state, object_key nullable, expires_at | — |
+| `deletion_requests` | tenant | contact_id, requested_by, state, approved_by nullable, completed_at nullable; contact_id retained without FK after deletion | — |
 | `tasks` | tenant | contact_id nullable, automation_run_id nullable, title, assignee_user_id nullable, status, due_at nullable | contact_id → contacts, automation_run_id → automation_runs |
 
 ## Integrity rules
+- Budget reservations lock the matching `workspace_limits` row; `usage_records` is the audit ledger, not the balance.
+- Consent and opt-out `occurred_at` must not be in the future.
 - Validate account/template/campaign recipient consistency beyond tenant FK: template version belongs to campaign account; contact matches conversation and recipient; immutable snapshot references correct campaign revision. Use constraints where possible, otherwise locked transactional service checks.
 - User assignments reference active tenant membership via composite tenant/user key; global profile link is never authorization. Nullable actors for system tasks; audit tombstones preserved under retention policy.
 - Unique provider account routing prevents cross-tenant webhook ambiguity. Unknown routes quarantined in separate restricted operational storage with short retention; never attached to guessed tenant.

@@ -4,6 +4,7 @@ Read `docs/PRD.md`, `docs/TDD.md`, `docs/ERD.md`, `docs/API_CONTRACT.yaml`, `doc
 ## Hard constraints
 - React + Vite + TypeScript, FastAPI, Supabase PostgreSQL/Auth/Storage. No Next.js, microservices or replacement stack without approval.
 - Build only the approved sprint. Present plan, changed paths, dependencies, migration strategy, acceptance tests and risks before implementation. Ask for approval for material scope/schema/contract changes, infrastructure spend, external sends and destructive commands.
+- Development runs on macOS with Docker (see `docs/ENVIRONMENT_SETUP.md`). Elsewhere run only checks that need no database and record the rest as NOT_RUN; never adapt the architecture to a temporary machine.
 - MOCK is the default; tests must not reach Meta or real recipients. META_TEST is server-controlled and limited to explicitly authorized test numbers. Production is disabled in this package. No prohibited debt collection, spam, unofficial API, restriction bypass, number rotation to evade enforcement or deliberate live restriction tests.
 - Never request real customer lists for development. Never print secrets or commit `.env`. Use synthetic data. Never expose service keys or provider tokens to browser.
 - Authorize every resource using verified JWT and live membership; tenant context is never trusted from client alone. Apply least privilege, RLS as defense in depth and composite tenant FKs. No privileged fallback when authorization fails.

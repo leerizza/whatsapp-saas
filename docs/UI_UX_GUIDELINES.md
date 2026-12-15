@@ -3,13 +3,16 @@ Language: natural Indonesian; secondary technical labels allowed. Desktop-first 
 
 | Route | Content | States and constraints |
 |---|---|---|
-| /login | email/password/reset | error without account enumeration; loading |
+| /login | email/password | error without account enumeration; loading |
+| /register | email/password, confirmation notice | same answer for existing and new emails |
+| /forgot-password, /reset-password | request link, set new password | same answer for unknown emails; expired link |
+| /workspaces | workspace chooser, create, pending invitations | empty state; accept invitation |
 | /overview | period/account filter, status counts, rates, cost, recent campaigns | skeleton, empty, no rate denominator, mock label |
-| /contacts | search, groups, tags, consent, import | pagination, duplicate and row errors, masked viewer |
+| /contacts | search, groups, tags, consent, import | pagination, duplicate and row errors, hidden for Viewer |
 | /contacts/import | file → mapping → preview → confirm → result | missing mappings; invalid rows; preview stale |
 | /templates | list, language/category/status, create/preview/sync | rejection reason, version, disabled action |
 | /campaigns | list, status, date, create | filter, empty, retryable errors |
-| /campaigns/new | 7-step wizard per PRD | block unapproved template/consent/budget; sample render |
+| /campaigns/new | wizard per FR-08; exact steps defined in the Sprint 3 plan | block unapproved template/consent/budget; sample render |
 | /campaigns/:id | counts, message status table, cost, audit, pause/cancel | confirmation, unknown vs failed, in-flight warning |
 | /inbox | list + conversation + contact drawer | unread, window expiry, disabled text outside window |
 | /automation | rules and history | P1; preview triggers and stop conditions |

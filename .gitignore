@@ -11,3 +11,13 @@ playwright-report/
 *.log
 .DS_Store
 CLAUDE.local.md
+test-results/
+blob-report/
+coverage/
+.mypy_cache/
+.ruff_cache/
+*.tsbuildinfo
+*.pem
+supabase/.temp/
+supabase/.branches/
+supabase/signing_keys.json
