@@ -371,6 +371,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # These policies read other tables, so they must go before those tables.
+    _run(
+        "DROP POLICY read_member_or_invited ON app.tenants",
+        "DROP POLICY read_self_or_colleague ON app.profiles",
+    )
     for table in reversed(TABLES):
         _run(f"DROP TABLE app.{table}")
     _run("DROP FUNCTION app.keep_last_owner()", "SET ROLE app_bootstrap")

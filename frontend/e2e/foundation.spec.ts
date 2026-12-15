@@ -56,6 +56,8 @@ test('register, sign out and reset the password', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Masuk' })).toBeVisible();
 
   await page.getByRole('link', { name: 'Lupa kata sandi?' }).click();
+  // The login form also has an Email field: wait until the new page has replaced it.
+  await expect(page.getByRole('heading', { name: 'Lupa kata sandi' })).toBeVisible();
   await page.getByLabel('Email').fill(email);
   await page.getByRole('button', { name: 'Kirim tautan' }).click();
   await expect(page.getByText(/Jika email terdaftar/)).toBeVisible();
