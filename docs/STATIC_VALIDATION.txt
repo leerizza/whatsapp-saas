@@ -1,0 +1,7 @@
+YAML parsed: PASS
+Local $ref resolution (756 occurrences): PASS
+Unique operationId (70 operations): PASS
+Path parameter consistency: PASS
+Schema count: 55
+OpenAPI spec validator: NOT_RUN (library unavailable); run in Sprint 0.
+Runtime tests: NOT_RUN (specification only).
