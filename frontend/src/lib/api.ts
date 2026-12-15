@@ -28,6 +28,11 @@ const MESSAGES: Record<string, string> = {
   ALREADY_INVITED: 'Orang ini sudah memiliki undangan yang menunggu.',
   NOT_PENDING: 'Undangan ini sudah tidak menunggu persetujuan.',
   WORKSPACE_LIMIT: 'Anda telah mencapai batas jumlah workspace.',
+  ACCOUNT_IN_USE: 'Phone number ID ini sudah terhubung. Periksa kembali ID-nya.',
+  ACCOUNT_NOT_ALLOWED:
+    'Dalam mode uji, hanya akun uji yang dikonfigurasi di server yang dapat dihubungkan.',
+  ACCOUNT_DISCONNECTED: 'Hubungkan kembali akun ini sebelum memvalidasinya.',
+  IDEMPOTENCY_CONFLICT: 'Permintaan ini bentrok dengan permintaan sebelumnya. Muat ulang halaman.',
 };
 
 export class RequestError extends Error {}

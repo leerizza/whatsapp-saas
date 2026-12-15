@@ -5,6 +5,7 @@ import {
   RegisterPage,
   ResetPasswordPage,
 } from '../features/auth/pages';
+import { IntegrationsPage } from '../features/integrations/IntegrationsPage';
 import { SettingsPage } from '../features/workspaces/SettingsPage';
 import { WorkspacesPage } from '../features/workspaces/WorkspacesPage';
 import { AppLayout } from '../layouts/AppLayout';
@@ -40,6 +41,7 @@ export function App() {
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route element={<SignedIn />}>
         <Route path="/workspaces" element={<WorkspacesPage />} />
+        <Route path="/integrations" element={<IntegrationsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/workspaces" replace />} />

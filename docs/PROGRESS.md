@@ -3,7 +3,7 @@
 |---|---|---|
 | Documentation baseline v1.2 | Complete | Decisions D1–D10; OpenAPI validator PASS |
 | Sprint 0 Foundation | **COMPLETE** | All required checks pass on macOS and CI; PRs #1–#3 merged on the owner's instruction. Log below |
-| Sprint 1 Messaging core | **IN_PROGRESS** | Decisions D11–D15, schema 0002, adapters, account endpoints and worker merged (#4, #7, #6, #9); webhooks in review. Log below |
+| Sprint 1 Messaging core | **IN_PROGRESS** | Decisions D11–D15, schema 0002, adapters, account endpoints, worker and webhooks merged (#4, #7, #6, #9, #10); Integrations page in review. Log below |
 | Sprint 2–5 | NOT_STARTED | none |
 | Production / billing | NOT_AUTHORIZED | none |
 
@@ -161,7 +161,7 @@ What the tests show:
 
 Known limits: worker status changes are not audited yet (the audit policy requires a user); suppressions are not checked at dispatch yet (they arrive with opt-out in the webhook PR); budget checks belong to campaigns (Sprint 2).
 
-### Branch `feat/sprint-1-webhooks` (open PR, not merged)
+### Webhooks: merged as #10
 Webhook endpoint, inbound processing, opt-out and suppressions, status events. Proposed decision D16 records the choices the documents left open.
 
 | Check | Command | Result |
@@ -181,8 +181,20 @@ What the tests show:
 
 Local `.env` gained `SUPPRESSION_HASH_KEY`; `make setup` now adds it to an older `.env`.
 
+### Branch `feat/sprint-1-integrations-page` (open PR, not merged)
+Integrations page at `/integrations` (D15): account list with status in text, restriction notice, connect form without any credential field, validate with polling that slows down and stops after 60 seconds, disconnect after confirmation. Owners manage; admins and operators read; viewers see a role notice and no account request is made.
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract | `make check` | PASS |
+| Unit and component tests | `make test` | PASS, 89 backend and 12 frontend (4 new) |
+| Integration | `make test-integration` | PASS, 74 |
+| Browser tests | `make e2e` | PASS, 4/4. New test connects, validates through the MOCK worker container, checks layout and contrast at 360/768/1440 in both themes, then disconnects. Repeated 5 times: 5/5 |
+| Scans | `make scan` | PASS |
+| Mutation check | Operators given owner actions | Role test FAILED; restored |
+
 ### Next approved task
-Sprint 1: the Integrations page (D15); then `make send-test` (D12, needs owner approval per run).
+Sprint 1: `make send-test` (D12; any real run needs owner approval and authorized credentials), then Sprint 1 close-out with the UAT-020 rescan.
 
 ### Changed files
 `backend/alembic/versions/0001_foundation.py`, `frontend/e2e/foundation.spec.ts`, `docs/PROGRESS.md`.
@@ -190,6 +202,8 @@ Sprint 1: the Integrations page (D15); then `make send-test` (D12, needs owner a
 Accounts and worker branch: `backend/app/api/deps.py`, `backend/app/api/routes/accounts.py`, `backend/app/db/session.py`, `backend/app/main.py`, `backend/app/repositories/accounts.py`, `backend/app/schemas/accounts.py`, `backend/app/services/accounts.py`, `backend/app/workers/`, `backend/tests/integration/conftest.py`, `backend/tests/integration/test_accounts_api.py`, `backend/tests/integration/test_outbox_worker.py`, `backend/tests/integration/test_role_matrix.py`, `backend/tests/unit/test_api.py`, `compose.yaml`, `docs/PROGRESS.md`.
 
 Webhook branch: `.env.example`, `backend/app/api/routes/webhooks.py`, `backend/app/core/config.py`, `backend/app/core/suppression.py`, `backend/app/integrations/whatsapp/webhooks.py`, `backend/app/main.py`, `backend/app/services/webhooks.py`, `backend/app/workers/inbound.py`, `backend/app/workers/outbox.py`, `backend/tests/integration/conftest.py`, `backend/tests/integration/test_outbox_worker.py`, `backend/tests/integration/test_webhooks.py`, `backend/tests/unit/test_api.py`, `backend/tests/unit/test_webhook_payloads.py`, `compose.yaml`, `docs/API_CONTRACT.yaml`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `frontend/src/types/api.ts`, `scripts/setup.sh`.
+
+Integrations page branch: `frontend/src/features/integrations/IntegrationsPage.tsx`, `frontend/src/features/integrations/queries.ts`, `frontend/src/app/App.tsx`, `frontend/src/app/App.test.tsx`, `frontend/src/layouts/AppLayout.tsx`, `frontend/src/lib/api.ts`, `frontend/e2e/foundation.spec.ts`, `docs/PROGRESS.md`.
 
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.
