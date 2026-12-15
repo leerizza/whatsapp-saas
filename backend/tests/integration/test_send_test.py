@@ -193,3 +193,42 @@ def test_approved_send_goes_through_the_worker_once(
         (message_id,),
     ).fetchall()
     assert consent == [("GRANTED", "OWNER_TEST_APPROVAL")]
+
+
+def test_a_provider_block_is_found_by_validation_and_explained(
+    database: Database,
+    world: World,
+    settings: Settings,
+    phone_number_id: str,
+    admin: psycopg.Connection,
+) -> None:
+    """D17: validation stores RESTRICTED with its reason, and the command shows it."""
+    account_id = connected_account(database, world, phone_number_id)
+    with database.worker_transaction(world.ani_tenant) as connection:
+        connection.execute(
+            text(
+                "INSERT INTO app.outbox_jobs (tenant_id, kind, account_id, dedup_key)"
+                " VALUES (:t, 'VALIDATE_ACCOUNT', :a, :d)"
+            ),
+            {"t": world.ani_tenant, "a": account_id, "d": f"validate:{account_id}"},
+        )
+    blocked = {
+        "can_send_message": "BLOCKED",
+        "entities": [
+            {
+                "entity_type": "WABA",
+                "can_send_message": "BLOCKED",
+                "errors": [{"error_code": 141006}],
+            }
+        ],
+    }
+    http = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, json={"health_status": blocked})
+        )
+    )
+    adapter = MetaTestAdapter(MetaTestConfig.from_settings(settings), http)
+    drain(OutboxWorker(database, adapter, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0))
+    reason = refuse(database, settings, Request(world.ani_tenant, TO), admin)
+    assert "RESTRICTED" in reason
+    assert "WABA 141006" in reason and "payment method" in reason

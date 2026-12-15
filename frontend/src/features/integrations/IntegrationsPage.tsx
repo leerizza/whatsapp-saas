@@ -195,7 +195,8 @@ function Accounts({
               </div>
               {account.status === 'RESTRICTED' && (
                 <p className="text-danger" role="alert">
-                  Akun dibatasi oleh penyedia. Semua pengiriman dari nomor ini dihentikan.
+                  Akun dibatasi oleh penyedia. Semua pengiriman dari nomor ini dihentikan. Periksa
+                  pembayaran, profil dan verifikasi bisnis di Meta, lalu validasi lagi.
                 </p>
               )}
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-muted">

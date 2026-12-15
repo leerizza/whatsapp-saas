@@ -184,8 +184,59 @@ def test_meta_test_never_mistakes_doubt_for_acceptance(answer: Any, expected: ty
         assert isinstance(result, Rejected) and result.retryable
 
 
+def health(verdict: object, *entities: dict[str, Any]) -> httpx.Response:
+    status = {"can_send_message": verdict, "entities": list(entities)}
+    return httpx.Response(200, json={"id": "pn-test", "health_status": status})
+
+
+def test_meta_test_validation_follows_the_provider_health() -> None:
+    """D17: a readable number on a blocked WABA is RESTRICTED, not CONNECTED."""
+    calls: list[httpx.Request] = []
+
+    def blocked(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return health(
+            "BLOCKED",
+            {"entity_type": "PHONE_NUMBER", "can_send_message": "AVAILABLE"},
+            {
+                "entity_type": "WABA",
+                "id": "private-waba",
+                "can_send_message": "BLOCKED",
+                "errors": [{"error_code": 141006, "error_description": "provider text"}],
+            },
+            {
+                "entity_type": "BUSINESS",
+                "can_send_message": "BLOCKED",
+                "errors": [{"error_code": 141010}, {"error_code": 131000}],
+            },
+        )
+
+    check = meta_adapter(blocked).validate_account(ACCOUNT)
+    assert check.status == "RESTRICTED"
+    assert check.reason == "blocked: WABA 141006; BUSINESS 141010 131000"
+    assert calls[0].method == "GET" and calls[0].url.params["fields"] == "health_status"
+
+    limited = meta_adapter(lambda _: health("LIMITED")).validate_account(ACCOUNT)
+    assert (limited.status, limited.reason) == ("CONNECTED", "limited: no detail given")
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, json={"id": "pn-test"}),
+        httpx.Response(200, json={"health_status": "AVAILABLE"}),
+        httpx.Response(200, json=[]),
+        httpx.Response(200, text="not json"),
+        health("SOMETHING_NEW"),
+        health(None),
+    ],
+)
+def test_unclear_provider_health_is_an_error(response: httpx.Response) -> None:
+    assert meta_adapter(lambda _: response).validate_account(ACCOUNT).status == "ERROR"
+
+
 def test_meta_test_validates_only_the_configured_account() -> None:
-    adapter = meta_adapter(lambda _: httpx.Response(200, json={"id": "pn-test"}))
+    adapter = meta_adapter(lambda _: health("AVAILABLE"))
     assert adapter.validate_account(ACCOUNT).status == "CONNECTED"
     other = Account(waba_id="other", phone_number_id="pn-other", status="PENDING")
     assert adapter.validate_account(other).status == "ERROR"
