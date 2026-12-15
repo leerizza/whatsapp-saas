@@ -9,6 +9,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.errors import ApiError
 from app.db.session import Database
+from app.repositories.workspaces import SqlUnitOfWork
 from app.schemas.workspaces import MemberInput, WorkspaceInput
 from app.services.workspaces import WorkspaceService
 from tests.integration.conftest import Urls, World, alembic, person
@@ -229,3 +230,31 @@ def test_migration_round_trip(urls: Urls, admin: psycopg.Connection) -> None:
     assert objects() == []
     alembic(urls, "upgrade", "head")
     assert objects() == before
+
+
+def test_refused_writes_report_no_change(
+    database: Database, service: WorkspaceService, world: World, admin: psycopg.Connection
+) -> None:
+    """RLS refuses an admin's owner-only update silently; the repository must say so."""
+    citra = person("citra")
+    invitation = service.invite_member(
+        world.ani, world.ani_tenant, MemberInput(email=citra.email, role="ADMIN"), "key-0003"
+    )
+    service.profile(citra)
+    service.accept_invitation(citra, invitation.id)
+    work = SqlUnitOfWork(database)
+    with work.begin(citra, world.ani_tenant) as repo:
+        assert repo.member_role(world.ani_tenant) == "ADMIN"
+        assert not repo.update_workspace(world.ani_tenant, "Diubah", "retail", "Asia/Jakarta")
+        assert not repo.update_member(world.ani_tenant, world.ani.user_id, "VIEWER", "ACTIVE")
+    with work.begin(world.ani, world.ani_tenant) as repo:
+        assert not repo.update_member(
+            world.ani_tenant, person("nobody").user_id, "VIEWER", "ACTIVE"
+        )
+        assert repo.update_workspace(world.ani_tenant, "Toko", "retail", "Asia/Jakarta")
+    row = admin.execute(
+        "SELECT t.name, m.role FROM app.tenants t JOIN app.tenant_members m"
+        " ON m.tenant_id = t.id AND m.user_id = %s WHERE t.id = %s",
+        (world.ani.user_id, world.ani_tenant),
+    ).fetchone()
+    assert row == ("Toko", "OWNER")
