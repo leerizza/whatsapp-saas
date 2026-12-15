@@ -2,7 +2,7 @@
 | Work | Status | Evidence |
 |---|---|---|
 | Documentation baseline v1.2 | Complete | Decisions D1–D10; OpenAPI validator PASS |
-| Sprint 0 Foundation | **IN_PROGRESS**, awaiting macOS verification | Log below |
+| Sprint 0 Foundation | **VERIFIED on macOS**, awaiting owner sign-off | All required checks pass; PR #1 merged; UAT-031 database test in PR `chore/sprint-0-closeout`. Log below |
 | Sprint 1–5 | NOT_STARTED | none |
 | Production / billing | NOT_AUTHORIZED | none |
 
@@ -69,11 +69,44 @@ Environment: macOS 26.5.1 arm64, OrbStack 2.0.5 as the Docker runtime, Supabase 
 ### UAT evidence from this run
 UAT-001 (`test_supabase_auth.py`, e2e), UAT-002 (`test_isolation.py`), UAT-029 and 030 (`test_workspaces.py`), UAT-032 (e2e) pass on the local stack. The tables above keep their earlier status until GitHub Actions is green on this branch.
 
-### Not executed
-| Check | Status | Reason |
+### After the fixes (commit `f7362fb`)
+| Check | Command | Result |
 |---|---|---|
-| `make scan` locally | NOT_RUN | Covered by the CI `checks` job, which passed |
-| GitHub Actions after these fixes | NOT_RUN | Not pushed yet |
+| Secret scan and dependency audit | `make scan` | PASS: gitleaks 8.30.1 no leaks in 7 commits; pip-audit none known; npm audit 0 |
+| UAT-020, Sprint 0 part | Script searching for the values of both database passwords, Supabase service-role, secret and JWT keys, and the private signing key | PASS: none in the production bundle, dev-server modules, API responses (health, OpenAPI, docs, errors) or API and web container logs |
+| GitHub Actions, PR #1 | run 49561801289 | PASS: `checks` and `integration` (integration tests and e2e) |
+| GitGuardian on PR #1 | | FAIL, false positive: `PASSWORD` in `frontend/e2e/foundation.spec.ts` is `Uji-` plus a random UUID for a synthetic user on the local stack. Owner to mark it as a test credential |
+
+PR #1 merged into `main` by the owner as `f6b4c89`.
+
+## Sprint 0 close-out: 15 December 2026
+Same macOS environment. Branch `chore/sprint-0-closeout`.
+
+| Check | Command | Result |
+|---|---|---|
+| UAT-031 against PostgreSQL | `make test-integration` (new `tests/integration/test_role_matrix.py`) | PASS, 3 tests: all 4 roles see their workspace; the 7 workspace endpoints allow exactly the contract's `x-roles` and return 403 otherwise, with the database unchanged after each denial; a non-member gets 404 on all of them |
+| The new test detects a weakened check | Owner-only rule temporarily widened to Admin, then restored | Test FAILED as expected (`update_workspace`, Admin, 200) |
+| Full integration suite | `make test-integration` | PASS, 34 tests |
+| Unit, lint, types, contract | `make test`, `make check` | PASS |
+
+### UAT status for Sprint 0
+| ID | Status | Evidence |
+|---|---|---|
+| UAT-001 | PASS | `test_supabase_auth.py`, e2e |
+| UAT-002 | PASS | `test_isolation.py`, `test_role_matrix.py` (non-member) |
+| UAT-020 (Sprint 0 part) | PASS | `make scan`; secret-value search of bundle, logs and responses above |
+| UAT-029, 030 | PASS | `test_workspaces.py` |
+| UAT-031 | PASS | `test_role_matrix.py` against PostgreSQL; `test_api.py` for the API layer |
+| UAT-032 | PASS | e2e `register, sign out and reset the password` |
+| UAT-033 | PASS | `test_settings.py` |
+
+### Unresolved risks
+- Defense in depth: `update_workspace` and similar writes do not check the number of rows changed. If the application role check were ever bypassed, RLS still blocks the write, but the API would answer 200 with unchanged data and write an audit entry. Proposed fix, not yet approved: treat zero affected rows as 404 in the repository.
+- Supabase CLI handling of local ES256 keys (D5): works on CLI 3.6.0; recheck on upgrade.
+- GitGuardian flags the synthetic e2e password; it needs marking as a test credential on each PR until it is.
+
+### Next approved task
+Owner sign-off of Sprint 0. Sprint 1 is not approved; its plan comes first.
 
 ### Changed files
 `backend/alembic/versions/0001_foundation.py`, `frontend/e2e/foundation.spec.ts`, `docs/PROGRESS.md`.
