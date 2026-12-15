@@ -1,0 +1,48 @@
+import { Navigate, Outlet, Route, Routes } from 'react-router';
+import {
+  ForgotPasswordPage,
+  LoginPage,
+  RegisterPage,
+  ResetPasswordPage,
+} from '../features/auth/pages';
+import { SettingsPage } from '../features/workspaces/SettingsPage';
+import { WorkspacesPage } from '../features/workspaces/WorkspacesPage';
+import { AppLayout } from '../layouts/AppLayout';
+import { useSession } from '../lib/session';
+
+const Loading = () => (
+  <p role="status" className="p-4">
+    Memuat…
+  </p>
+);
+
+/** Convenience only. The API enforces access on every request. */
+function SignedIn() {
+  const session = useSession();
+  if (session === undefined) return <Loading />;
+  return session ? <AppLayout /> : <Navigate to="/login" replace />;
+}
+
+function SignedOut() {
+  const session = useSession();
+  if (session === undefined) return <Loading />;
+  return session ? <Navigate to="/workspaces" replace /> : <Outlet />;
+}
+
+export function App() {
+  return (
+    <Routes>
+      <Route element={<SignedOut />}>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      </Route>
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route element={<SignedIn />}>
+        <Route path="/workspaces" element={<WorkspacesPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/workspaces" replace />} />
+    </Routes>
+  );
+}

@@ -1,0 +1,120 @@
+/** UAT-001, 029 and 032 in a real browser, plus the layout checks from UI_UX_GUIDELINES. */
+import { expect, test, type Page } from '@playwright/test';
+import axe from 'axe-core';
+import { randomUUID } from 'node:crypto';
+
+const MAILBOX = process.env.LOCAL_MAILBOX_URL ?? 'http://127.0.0.1:54324';
+const PASSWORD = `Uji-${randomUUID()}`;
+
+const newEmail = (name: string) => `${name}-${randomUUID().slice(0, 8)}@example.com`;
+
+/** Follows the newest link in the local mailbox. Nothing leaves this machine. */
+async function followMail(page: Page, email: string, received: number) {
+  let link = '';
+  await expect(async () => {
+    const query = encodeURIComponent(`to:${email}`);
+    const search = await page.request.get(`${MAILBOX}/api/v1/search?query=${query}`);
+    const { messages } = (await search.json()) as { messages: { ID: string }[] };
+    expect(messages).toHaveLength(received);
+    const message = await page.request.get(`${MAILBOX}/api/v1/message/${messages[0]?.ID ?? ''}`);
+    const { HTML } = (await message.json()) as { HTML: string };
+    link = /href="([^"]+\/verify\?[^"]+)"/.exec(HTML)?.[1]?.replaceAll('&amp;', '&') ?? '';
+    expect(link).not.toBe('');
+  }).toPass({ timeout: 15_000 });
+  await page.goto(link);
+}
+
+async function register(page: Page, email: string) {
+  await page.goto('/register');
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Kata sandi baru').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Daftar' }).click();
+  await expect(page.getByText(/kami telah mengirim tautan konfirmasi/)).toBeVisible();
+  await followMail(page, email, 1);
+  await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible();
+}
+
+async function signIn(page: Page, email: string, password: string) {
+  await page.goto('/login');
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Kata sandi').fill(password);
+  await page.getByRole('button', { name: 'Masuk' }).click();
+}
+
+async function createWorkspace(page: Page, name: string) {
+  await page.getByLabel('Nama workspace').fill(name);
+  await page.getByLabel('Kategori usaha').fill('ritel');
+  await page.getByRole('button', { name: 'Buat workspace' }).click();
+  await expect(page.getByRole('heading', { name: 'Pengaturan' })).toBeVisible();
+}
+
+test('register, sign out and reset the password', async ({ page }) => {
+  const email = newEmail('ani');
+  await register(page, email);
+  await expect(page.getByText('Mode simulasi')).toBeVisible();
+  await page.getByRole('button', { name: 'Keluar' }).click();
+  await expect(page.getByRole('heading', { name: 'Masuk' })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Lupa kata sandi?' }).click();
+  await page.getByLabel('Email').fill(email);
+  await page.getByRole('button', { name: 'Kirim tautan' }).click();
+  await expect(page.getByText(/Jika email terdaftar/)).toBeVisible();
+  await followMail(page, email, 2);
+  await page.getByLabel('Kata sandi baru').fill(`${PASSWORD}-baru`);
+  await page.getByRole('button', { name: 'Simpan' }).click();
+  await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Keluar' }).click();
+  await signIn(page, email, PASSWORD);
+  await expect(page.getByText(/Email atau kata sandi salah/)).toBeVisible();
+  await signIn(page, email, `${PASSWORD}-baru`);
+  await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible();
+});
+
+test('invite, accept and revoke a member', async ({ page, browser }) => {
+  const memberEmail = newEmail('budi');
+  const name = `Toko ${randomUUID().slice(0, 6)}`;
+  await register(page, newEmail('owner'));
+  await createWorkspace(page, name);
+  await page.getByLabel('Email anggota').fill(memberEmail);
+  await page.getByRole('button', { name: 'Undang' }).click();
+  await expect(page.getByText('Undangan dibuat.')).toBeVisible();
+
+  const member = await (await browser.newContext()).newPage();
+  await register(member, memberEmail);
+  await member.getByRole('button', { name: `Terima undangan ${name}` }).click();
+  await member.getByRole('button', { name: `Buka ${name}` }).click();
+  await expect(member.getByText('Peran Anda: Pengamat.')).toBeVisible();
+
+  await page.reload();
+  await page.getByRole('button', { name: `Cabut akses ${memberEmail}` }).click();
+  await page.getByRole('button', { name: 'Ya, cabut' }).click();
+  await expect(page.getByText('Anggota diperbarui.')).toBeVisible();
+  await member.reload();
+  await expect(member.getByText('Data tidak ditemukan.')).toBeVisible();
+});
+
+test('layout, contrast and keyboard use', async ({ page }) => {
+  await register(page, newEmail('citra'));
+  await createWorkspace(page, 'Toko Tata Letak');
+  await page.addScriptTag({ content: axe.source });
+  for (const theme of ['Mode gelap', 'Mode terang']) {
+    const toggle = page.getByRole('button', { name: /^Mode (gelap|terang)$/ });
+    if ((await toggle.textContent()) === theme) await toggle.click();
+    for (const width of [360, 768, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow, `${theme} at ${width}px`).toBeLessThanOrEqual(0);
+      const violations = await page.evaluate(async () => {
+        const runner = (window as unknown as { axe: typeof axe }).axe;
+        return (await runner.run()).violations.map((violation) => violation.id);
+      });
+      expect(violations, `${theme} at ${width}px`).toEqual([]);
+    }
+  }
+  await page.goto('/workspaces');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Lewati ke konten' })).toBeFocused();
+});
