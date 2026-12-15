@@ -199,3 +199,86 @@ test('only owners see workspace management', async () => {
   expect(screen.queryByText('Anggota')).not.toBeInTheDocument();
   expect(requests.some((request) => request.url.endsWith('/members'))).toBe(false);
 });
+
+const ACCOUNT_ID = '6f1c5f0e-3f55-4c36-9d4c-0d7d6f7f1a03';
+const account: Schemas['Account'] = {
+  id: ACCOUNT_ID,
+  label: 'Nomor toko',
+  waba_id: 'waba-uji',
+  phone_number_id: 'pn-uji-1',
+  mode: 'MOCK',
+  status: 'PENDING',
+  webhook_status: 'UNKNOWN',
+  last_verified_at: null,
+};
+
+function withAccounts(...items: Schemas['Account'][]) {
+  localStorage.setItem('workspace-id', ID);
+  routes['GET /api/v1/whatsapp/accounts'] = () => [200, page(...items)];
+}
+
+test('the owner connects an account without any credential field', async () => {
+  withAccounts();
+  routes['POST /api/v1/whatsapp/accounts'] = () => [201, account];
+  const { container } = open('/integrations');
+  expect(await screen.findByText('Belum ada akun yang terhubung.', { exact: false })).toBeVisible();
+  await expectAccessible(container);
+  expect(screen.queryByLabelText(/token/i)).not.toBeInTheDocument();
+  await userEvent.type(screen.getByLabelText('Nama akun'), 'Nomor toko');
+  await userEvent.type(screen.getByLabelText('WABA ID'), 'waba-uji');
+  await userEvent.type(screen.getByLabelText('Phone number ID'), 'pn-uji-1');
+  await userEvent.click(screen.getByRole('button', { name: 'Hubungkan' }));
+  expect(await screen.findByText(/Akun terhubung/)).toBeVisible();
+  const post = requests.find((request) => request.method === 'POST');
+  expect(post?.headers.get('X-Workspace-ID')).toBe(ID);
+  expect(post?.headers.get('Idempotency-Key')).toBeTruthy();
+  expect(await post?.json()).toEqual({
+    label: 'Nomor toko',
+    waba_id: 'waba-uji',
+    phone_number_id: 'pn-uji-1',
+  });
+});
+
+test('validation is queued and the new status appears', async () => {
+  withAccounts(account);
+  routes[`POST /api/v1/whatsapp/accounts/${ACCOUNT_ID}/validate`] = () => {
+    routes['GET /api/v1/whatsapp/accounts'] = () => [
+      200,
+      page({ ...account, status: 'RESTRICTED', last_verified_at: '2026-12-15T05:00:00Z' }),
+    ];
+    return [202, { id: ID, status: 'QUEUED' }];
+  };
+  open('/integrations');
+  expect(await screen.findByText('Menunggu validasi')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Validasi Nomor toko' }));
+  expect(await screen.findByText('Dibatasi')).toBeVisible();
+  expect(screen.getByRole('alert')).toHaveTextContent('Semua pengiriman dari nomor ini dihentikan');
+  expect(screen.getByText(/15 Des 2026/)).toBeVisible(); // 12:00 WIB, the workspace timezone
+  expect(screen.queryByText(/Validasi dijadwalkan/)).not.toBeInTheDocument();
+});
+
+test('disconnecting asks for confirmation first', async () => {
+  withAccounts({ ...account, status: 'CONNECTED' });
+  const path = `POST /api/v1/whatsapp/accounts/${ACCOUNT_ID}/disconnect`;
+  routes[path] = () => [202, { id: ACCOUNT_ID, status: 'DISCONNECTED' }];
+  open('/integrations');
+  await userEvent.click(await screen.findByRole('button', { name: 'Putuskan Nomor toko' }));
+  expect(requests.some((request) => request.method === 'POST')).toBe(false);
+  await userEvent.click(screen.getByRole('button', { name: 'Ya, putuskan' }));
+  expect(await screen.findByText('Akun diputus.')).toBeVisible();
+});
+
+test('operators read accounts but cannot change them; viewers see none', async () => {
+  withAccounts({ ...account, status: 'CONNECTED' });
+  routes[`GET /api/v1/workspaces/${ID}`] = () => [200, { ...workspace, role: 'OPERATOR' }];
+  const view = open('/integrations');
+  expect(await screen.findByText('Terhubung')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Validasi|Putuskan|Hubungkan/ })).toBeNull();
+  view.unmount();
+
+  requests = [];
+  routes[`GET /api/v1/workspaces/${ID}`] = () => [200, { ...workspace, role: 'VIEWER' }];
+  open('/integrations');
+  expect(await screen.findByText(/Peran Anda: Pengamat/)).toBeVisible();
+  expect(requests.some((request) => request.url.includes('/whatsapp/'))).toBe(false);
+});

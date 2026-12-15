@@ -1,4 +1,5 @@
-/** UAT-001, 029 and 032 in a real browser, plus the layout checks from UI_UX_GUIDELINES. */
+/** UAT-001, 029 and 032 in a real browser, the Integrations page with the MOCK worker (D15),
+ * plus the layout checks from UI_UX_GUIDELINES. */
 import { expect, test, type Page } from '@playwright/test';
 import axe from 'axe-core';
 import { randomUUID } from 'node:crypto';
@@ -96,9 +97,7 @@ test('invite, accept and revoke a member', async ({ page, browser }) => {
   await expect(member.getByText('Data tidak ditemukan.')).toBeVisible();
 });
 
-test('layout, contrast and keyboard use', async ({ page }) => {
-  await register(page, newEmail('citra'));
-  await createWorkspace(page, 'Toko Tata Letak');
+async function checkLayout(page: Page) {
   await page.addScriptTag({ content: axe.source });
   for (const theme of ['Mode gelap', 'Mode terang']) {
     const toggle = page.getByRole('button', { name: /^Mode (gelap|terang)$/ });
@@ -116,6 +115,38 @@ test('layout, contrast and keyboard use', async ({ page }) => {
       expect(violations, `${theme} at ${width}px`).toEqual([]);
     }
   }
+}
+
+test('connect, validate and disconnect a WhatsApp account in MOCK', async ({ page }) => {
+  await register(page, newEmail('dewi'));
+  await createWorkspace(page, `Toko ${randomUUID().slice(0, 6)}`);
+  await page.getByRole('link', { name: 'Integrasi' }).click();
+  await expect(page.getByRole('heading', { name: 'Integrasi WhatsApp' })).toBeVisible();
+  await expect(page.getByText('Belum ada akun yang terhubung.', { exact: false })).toBeVisible();
+  await expect(page.getByLabel(/token/i)).toHaveCount(0);
+
+  const label = `Nomor ${randomUUID().slice(0, 6)}`;
+  await page.getByLabel('Nama akun').fill(label);
+  await page.getByLabel('WABA ID').fill('waba-uji');
+  await page.getByLabel('Phone number ID').fill(`pn-uji-${randomUUID().slice(0, 8)}`);
+  await page.getByRole('button', { name: 'Hubungkan' }).click();
+  await expect(page.getByText('Menunggu validasi')).toBeVisible();
+
+  // The outbox worker container validates through the MOCK adapter; nothing leaves the machine.
+  await page.getByRole('button', { name: `Validasi ${label}` }).click();
+  await expect(page.getByText('Terhubung', { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText('Belum pernah')).toHaveCount(0);
+  await checkLayout(page);
+
+  await page.getByRole('button', { name: `Putuskan ${label}` }).click();
+  await page.getByRole('button', { name: 'Ya, putuskan' }).click();
+  await expect(page.getByText('Terputus', { exact: true })).toBeVisible();
+});
+
+test('layout, contrast and keyboard use', async ({ page }) => {
+  await register(page, newEmail('citra'));
+  await createWorkspace(page, 'Toko Tata Letak');
+  await checkLayout(page);
   await page.goto('/workspaces');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Lewati ke konten' })).toBeFocused();

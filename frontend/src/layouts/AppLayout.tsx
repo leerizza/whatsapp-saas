@@ -8,6 +8,7 @@ import { applyTheme, currentTheme } from '../lib/theme';
 
 const LINKS = [
   ['/workspaces', 'Workspace'],
+  ['/integrations', 'Integrasi'],
   ['/settings', 'Pengaturan'],
 ] as const;
 
