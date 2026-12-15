@@ -1,31 +1,41 @@
 # WhatsApp Campaign & Automation Platform
-Development documentation package • v1.2 • 15 December 2026
+v1.2 • 15 December 2026 • working title
 
-This repository seed contains specifications, not a runnable application. Product name is a working title. React + Vite / FastAPI / Supabase PostgreSQL is fixed. Default mode: MOCK; no real messages or real customer data.
+Multi-tenant web application for permitted WhatsApp business communication. React + Vite + TypeScript, FastAPI, Supabase. Default mode is MOCK: no real messages and no real customer data. Production sending is not available.
 
-## Start with Claude Code
-1. Extract this archive to a new directory; do not merge blindly into an existing repository.
-2. Open a terminal in `whatsapp-saas/`. Initialize Git if needed (`git init`).
-3. Run `claude` (install/authenticate Claude Code separately if required).
-4. Paste the contents of `START_HERE.md`. Review its Sprint 0 plan before approving implementation.
-5. After each sprint inspect diffs, run tests, and update `docs/PROGRESS.md`.
+**Status:** Sprint 0 is in progress and awaits verification on macOS. See `docs/PROGRESS.md`.
+
+## Start
+Needs macOS with Docker. Follow `docs/ENVIRONMENT_SETUP.md`:
+```
+make setup
+make up
+make test-integration
+```
+Run `make` to list all commands.
+
+## Structure
+| Path | Content |
+|---|---|
+| `backend/` | FastAPI application, Alembic migrations, tests |
+| `frontend/` | React application, component and browser tests |
+| `supabase/` | Local Supabase configuration |
+| `compose.yaml`, `Makefile`, `scripts/` | Local environment |
+| `docs/` | Specifications and records |
+| `CLAUDE.md` | Standing engineering instructions |
 
 ## Documents
 | File | Purpose |
 |---|---|
-| CLAUDE.md | Standing engineering instructions |
-| START_HERE.md | Initial agent prompt |
-| docs/PRD.md | Product scope and requirements (consolidated from v1.0) |
-| docs/TDD.md | Technical decisions, execution model |
-| docs/ERD.md | Mermaid ERD and relational dictionary |
-| docs/API_CONTRACT.yaml | OpenAPI 3.1 contract for PoC/MVP |
+| docs/HANDOVER.md | Current state and next steps |
+| docs/ENVIRONMENT_SETUP.md | macOS setup and commands |
+| docs/PROGRESS.md | Actual results, including what was not run |
+| docs/DECISIONS.md | Approved decisions and open questions |
+| docs/PRD.md, docs/TDD.md, docs/ERD.md | Product, technical design, data model |
+| docs/API_CONTRACT.yaml | OpenAPI 3.1 contract |
 | docs/SECURITY.md | Security and compliance gates |
 | docs/UI_UX_GUIDELINES.md | UI specification |
-| docs/UAT_TEST_PLAN.md | Traceable acceptance cases |
-| docs/ROADMAP.md | Delivery order and exit gates |
-| docs/PROGRESS.md | Initial status, no implementation claimed |
-| docs/DECISIONS.md | Decisions, limitations and open questions |
-| docs/REFERENCES.md | Official technical reference links |
-| .env.example | Placeholder configuration only |
+| docs/UAT_TEST_PLAN.md, docs/ROADMAP.md | Acceptance cases and delivery order |
+| docs/REFERENCES.md | Official references |
 
-`frontend/`, `backend/`, `infrastructure/`, `.github/workflows/` are empty placeholders. No cloud resource, database migration, credential or paid subscription is provisioned. Do not run production until release gates pass. Contract changes require review and synchronized documentation.
+Contract changes need review and synchronized documentation. Nothing is provisioned in any cloud.
