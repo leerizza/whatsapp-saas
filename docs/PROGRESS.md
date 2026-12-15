@@ -2,8 +2,9 @@
 | Work | Status | Evidence |
 |---|---|---|
 | Documentation baseline v1.2 | Complete | Decisions D1–D10; OpenAPI validator PASS |
-| Sprint 0 Foundation | **VERIFIED on macOS**, awaiting owner sign-off | All required checks pass; PR #1 merged; UAT-031 database test in PR `chore/sprint-0-closeout`. Log below |
-| Sprint 1–5 | NOT_STARTED | none |
+| Sprint 0 Foundation | **COMPLETE** | All required checks pass on macOS and CI; PRs #1–#3 merged on the owner's instruction. Log below |
+| Sprint 1 Messaging core | **IN_PROGRESS** | Decisions D11–D15, schema 0002 and adapters merged (#4, #7, #6). Log below |
+| Sprint 2–5 | NOT_STARTED | none |
 | Production / billing | NOT_AUTHORIZED | none |
 
 ## Sprint 0 log: 15 December 2026
@@ -101,12 +102,48 @@ Same macOS environment. Branch `chore/sprint-0-closeout`.
 | UAT-033 | PASS | `test_settings.py` |
 
 ### Unresolved risks
-- Defense in depth: `update_workspace` and similar writes do not check the number of rows changed. If the application role check were ever bypassed, RLS still blocks the write, but the API would answer 200 with unchanged data and write an audit entry. Proposed fix, not yet approved: treat zero affected rows as 404 in the repository.
+- ~~Defense in depth: writes did not check the number of rows changed.~~ Fixed in PR #3: zero rows now answer 404 and roll back, with no audit entry.
 - Supabase CLI handling of local ES256 keys (D5): works on CLI 3.6.0; recheck on upgrade.
 - GitGuardian flags the synthetic e2e password; it needs marking as a test credential on each PR until it is.
 
 ### Next approved task
-Owner sign-off of Sprint 0. Sprint 1 is not approved; its plan comes first.
+Sprint 0 closed. Sprint 1 plan approved by the owner on 15 December 2026; log below.
+
+## Sprint 1 log: 15 December 2026
+Same macOS environment. Owner approved the plan and every proposal in it (D11–D15).
+
+### Merged
+| PR | Content | Evidence |
+|---|---|---|
+| #4 | Decisions D11–D15; TDD, ERD and PRD aligned | Documentation only |
+| #7 (replaces #5) | Migration 0002: 12 messaging tables, forced RLS, `claim_outbox_jobs`, `ingest_webhook` | 8 schema tests; mutation check (worker marker removed) failed 4 tests |
+| #6 | Adapter contract, MOCK and META_TEST adapters, META settings | UAT-008a: 700 MOCK sends, zero connection attempts. UAT-010a: unsendable accounts refused by both adapters |
+
+### Results on `main` after all merges
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract | `make check` | PASS |
+| Unit and component tests | `make test` | PASS, 69 backend and 8 frontend |
+| Integration, including migration 0001→0002 round trip | `make test-integration` | PASS, 43 |
+| Development database | `alembic upgrade head` | PASS, at 0002 |
+| Browser tests | `make e2e` | First run on stale containers: 1 of 3 FAILED, output not kept. Then 3/3, 15/15 (`--repeat-each=5`) and 3/3 after `make up` rebuilt the stack. Cause unknown |
+
+### UAT status for Sprint 1
+| ID | Status | Detail |
+|---|---|---|
+| UAT-008a | PASS | `test_whatsapp_adapters.py` |
+| UAT-010a | PARTIAL | Adapter refusal passes; persisting RESTRICTED from validation or webhook comes with the worker |
+| UAT-011, 012 | PARTIAL | Database deduplication and quarantine pass; signature check and endpoint come with the webhook PR |
+| UAT-034 | NOT_RUN | Webhook PR |
+| UAT-021 | BLOCKED | No authorized test credentials or test number; needs owner approval for any send |
+
+### Unresolved risks
+- One unexplained e2e failure on stale containers (above). Watch CI; rebuild containers after merges.
+- Worker identity: `app_api` with the `app.actor = 'worker'` marker. A separate `app_worker` login remains an option.
+- Graph API version, error codes and `biz_opaque_callback_data` are unverified until META_TEST is authorized.
+
+### Next approved task
+Sprint 1: account endpoints and outbox worker; webhook endpoint, inbound messages and opt-out; Integrations page.
 
 ### Changed files
 `backend/alembic/versions/0001_foundation.py`, `frontend/e2e/foundation.spec.ts`, `docs/PROGRESS.md`.
