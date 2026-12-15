@@ -1,0 +1,195 @@
+"""`make send-test` (D12) against PostgreSQL. Meta is replaced by an httpx MockTransport:
+no request leaves the machine, and no real message is sent."""
+
+from typing import Any
+from uuid import UUID, uuid4
+
+import httpx
+import psycopg
+import pytest
+from sqlalchemy import text
+
+from app.core.config import Settings
+from app.core.suppression import identifier_hash
+from app.db.session import Database
+from app.integrations.whatsapp.meta_test import MetaTestAdapter, MetaTestConfig
+from app.workers.outbox import OutboxWorker
+from app.workers.send_test import Refused, Request, phrase, record, wait
+from tests.integration.conftest import SUPPRESSION_KEY, Urls, World
+from tests.integration.test_outbox_worker import drain
+from tests.unit.test_settings import BASE, META_TEST
+
+TO = "+6281200000001"  # in META_TEST's allowlist; synthetic
+
+
+@pytest.fixture
+def phone_number_id() -> str:
+    return f"pn-test-{uuid4().hex[:8]}"
+
+
+@pytest.fixture
+def settings(urls: Urls, phone_number_id: str) -> Settings:
+    return Settings.model_validate(
+        {
+            **META_TEST,
+            "database_url": urls.api,
+            "meta_test_phone_number_id": phone_number_id,
+            "suppression_hash_key": SUPPRESSION_KEY.decode(),
+        }
+    )
+
+
+def connected_account(
+    database: Database, world: World, phone_number_id: str, status: str = "CONNECTED"
+) -> UUID:
+    with database.transaction(world.ani, world.ani_tenant) as connection:
+        account_id = connection.execute(
+            text(
+                "INSERT INTO app.whatsapp_accounts (tenant_id, label, waba_id, phone_number_id,"
+                " mode) VALUES (:t, 'Uji', 'waba-test', :p, 'META_TEST') RETURNING id"
+            ),
+            {"t": world.ani_tenant, "p": phone_number_id},
+        ).scalar_one()
+        connection.execute(
+            text("UPDATE app.whatsapp_accounts SET status = :s WHERE id = :id"),
+            {"s": status, "id": account_id},
+        )
+    return UUID(str(account_id))
+
+
+def approve(request: Request) -> Any:
+    prompts: list[str] = []
+
+    def confirm(prompt: str) -> str:
+        prompts.append(prompt)
+        return phrase(request)
+
+    return confirm, prompts
+
+
+def messages(admin: psycopg.Connection, tenant: UUID) -> int:
+    row = admin.execute(
+        "SELECT count(*) FROM app.messages WHERE tenant_id = %s", (tenant,)
+    ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+def refuse(
+    database: Database, settings: Settings, request: Request, admin: psycopg.Connection
+) -> str:
+    before = messages(admin, request.workspace_id)
+    confirm, _ = approve(request)
+    with pytest.raises(Refused) as refused:
+        record(database, settings, request, confirm)
+    assert messages(admin, request.workspace_id) == before
+    return str(refused.value)
+
+
+def test_refused_outside_meta_test(
+    database: Database, world: World, urls: Urls, admin: psycopg.Connection
+) -> None:
+    mock = Settings.model_validate({**BASE, "database_url": urls.api})
+    reason = refuse(database, mock, Request(world.ani_tenant, TO), admin)
+    assert "MOCK never sends" in reason
+
+
+def test_refused_for_unlisted_recipients_and_unready_accounts(
+    database: Database,
+    world: World,
+    settings: Settings,
+    phone_number_id: str,
+    admin: psycopg.Connection,
+) -> None:
+    unlisted = refuse(database, settings, Request(world.ani_tenant, "+6281299999999"), admin)
+    assert "ALLOWLIST" in unlisted
+    assert "not connected" in refuse(database, settings, Request(world.ani_tenant, TO), admin)
+    connected_account(database, world, phone_number_id, status="PENDING")
+    assert "PENDING" in refuse(database, settings, Request(world.ani_tenant, TO), admin)
+    # Another workspace cannot use this workspace's account.
+    assert "not connected" in refuse(database, settings, Request(world.budi_tenant, TO), admin)
+
+
+def test_refused_without_typed_approval(
+    database: Database,
+    world: World,
+    settings: Settings,
+    phone_number_id: str,
+    admin: psycopg.Connection,
+) -> None:
+    connected_account(database, world, phone_number_id)
+    request = Request(world.ani_tenant, TO)
+    prompts: list[str] = []
+    for answer in ("", "ya", f"kirim {TO}", "KIRIM +6281200000002"):
+
+        def confirm(prompt: str, given: str = answer) -> str:
+            prompts.append(prompt)
+            return given
+
+        with pytest.raises(Refused, match="Not approved"):
+            record(database, settings, request, confirm)
+    assert messages(admin, world.ani_tenant) == 0
+    assert "REAL WhatsApp message" in prompts[0] and TO in prompts[0]
+
+
+def test_an_opt_out_is_never_overridden(
+    database: Database,
+    world: World,
+    settings: Settings,
+    phone_number_id: str,
+    admin: psycopg.Connection,
+) -> None:
+    connected_account(database, world, phone_number_id)
+    admin.execute(
+        "INSERT INTO app.suppressions (tenant_id, identifier_hash, reason, occurred_at)"
+        " VALUES (%s, %s, 'OPT_OUT', now())",
+        (world.ani_tenant, identifier_hash(SUPPRESSION_KEY, "PHONE", TO)),
+    )
+    assert "opted out" in refuse(database, settings, Request(world.ani_tenant, TO), admin)
+
+
+def test_approved_send_goes_through_the_worker_once(
+    database: Database,
+    world: World,
+    settings: Settings,
+    phone_number_id: str,
+    admin: psycopg.Connection,
+) -> None:
+    connected_account(database, world, phone_number_id)
+    request = Request(world.ani_tenant, TO)
+    confirm, prompts = approve(request)
+    message_id = record(database, settings, request, confirm)
+    assert len(prompts) == 1
+
+    calls: list[httpx.Request] = []
+    open_attempts: list[int] = []
+
+    def meta(call: httpx.Request) -> httpx.Response:
+        calls.append(call)
+        row = admin.execute(
+            "SELECT count(*) FROM app.message_attempts WHERE message_id = %s AND outcome IS NULL",
+            (message_id,),
+        ).fetchone()
+        assert row is not None
+        open_attempts.append(int(row[0]))
+        return httpx.Response(200, json={"messages": [{"id": "wamid.TEST.1"}]})
+
+    adapter = MetaTestAdapter(
+        MetaTestConfig.from_settings(settings), httpx.Client(transport=httpx.MockTransport(meta))
+    )
+    drain(OutboxWorker(database, adapter, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0))
+    drain(OutboxWorker(database, adapter, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0))
+
+    mine = [call for call in calls if str(message_id) in call.content.decode()]
+    assert len(mine) == 1
+    assert mine[0].url == f"https://graph.facebook.com/v99.0/{phone_number_id}/messages"
+    body = httpx.Response(200, content=mine[0].content).json()
+    assert (body["to"], body["template"]["name"]) == ("6281200000001", "hello_world")
+    assert open_attempts[calls.index(mine[0])] == 1  # committed before the call (D8)
+    assert wait(database, request, message_id, timeout=0) == ("ACCEPTED", None)
+    consent = admin.execute(
+        "SELECT action, source FROM app.contact_consents c JOIN app.messages m"
+        " ON m.contact_id = c.contact_id WHERE m.id = %s",
+        (message_id,),
+    ).fetchall()
+    assert consent == [("GRANTED", "OWNER_TEST_APPROVAL")]
