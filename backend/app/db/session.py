@@ -18,6 +18,12 @@ _SET_CONTEXT = text(
     " set_config('app.correlation_id', :correlation_id, true)"
 )
 
+_SET_WORKER_CONTEXT = text(
+    "SELECT set_config('app.tenant_id', :tenant_id, true),"
+    " set_config('app.actor', 'worker', true),"
+    " set_config('app.correlation_id', :correlation_id, true)"
+)
+
 
 def build_engine(url: str) -> Engine:
     # prepare_threshold=None: compatible with Supabase's transaction pooler.
@@ -48,6 +54,23 @@ class Database:
                     "correlation_id": correlation_id.get(),
                 },
             )
+            yield connection
+
+    @contextmanager
+    def worker_transaction(self, tenant_id: UUID) -> Iterator[Connection]:
+        """The outbox worker's context: no user, the tenant of the job it claimed and the
+        worker marker that the messaging policies require (migration 0002)."""
+        with self._engine.begin() as connection:
+            connection.execute(
+                _SET_WORKER_CONTEXT,
+                {"tenant_id": str(tenant_id), "correlation_id": correlation_id.get()},
+            )
+            yield connection
+
+    @contextmanager
+    def unscoped_transaction(self) -> Iterator[Connection]:
+        """No user and no tenant: only the bootstrap functions can act here."""
+        with self._engine.begin() as connection:
             yield connection
 
     def ping(self) -> None:

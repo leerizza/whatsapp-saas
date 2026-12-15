@@ -132,7 +132,7 @@ Same macOS environment. Owner approved the plan and every proposal in it (D11–
 | ID | Status | Detail |
 |---|---|---|
 | UAT-008a | PASS | `test_whatsapp_adapters.py` |
-| UAT-010a | PARTIAL | Adapter refusal passes; persisting RESTRICTED from validation or webhook comes with the worker |
+| UAT-010a | PASS (validation path) | Validation persists RESTRICTED; the worker then skips sends with `ACCOUNT_RESTRICTED` before the adapter (`test_outbox_worker.py`). The webhook path comes with the webhook PR |
 | UAT-011, 012 | PARTIAL | Database deduplication and quarantine pass; signature check and endpoint come with the webhook PR |
 | UAT-034 | NOT_RUN | Webhook PR |
 | UAT-021 | BLOCKED | No authorized test credentials or test number; needs owner approval for any send |
@@ -142,11 +142,31 @@ Same macOS environment. Owner approved the plan and every proposal in it (D11–
 - Worker identity: `app_api` with the `app.actor = 'worker'` marker. A separate `app_worker` login remains an option.
 - Graph API version, error codes and `biz_opaque_callback_data` are unverified until META_TEST is authorized.
 
+### Branch `feat/sprint-1-accounts-worker` (open PR, not merged)
+Account endpoints and the outbox worker.
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract | `make check` | PASS |
+| Unit and component tests | `make test` | PASS, 69 backend and 8 frontend |
+| Integration | `make test-integration` | PASS, 63 (20 new: 7 account API, 13 worker) |
+| Browser tests | `make e2e` | PASS, 3/3 with the `worker` container running |
+| Worker container | `make up`, `docker compose logs worker` | Started in MOCK, polling, 0 errors |
+| Mutation check | Open-attempt guard disabled in the worker | `test_crash_after_the_call_ends_unknown_without_a_second_send` FAILED; guard restored |
+
+What the tests show:
+- Accounts: contract x-roles for all five endpoints (403 with no database change), 404 for non-members, 422 without `X-Workspace-ID`, idempotent replay and key reuse conflict, `ACCOUNT_IN_USE` across workspaces without leaking the other account, disconnect then reconnect keeps the account, validation queues one job per key, META_TEST accepts only the configured test account. All responses validated against the contract.
+- Worker (MOCK only, no network): validation sets CONNECTED or RESTRICTED and skips disconnected accounts; an attempt row is committed before each send; acceptance stored as ACCEPTED (never delivered); no standing grant or a revoke (also on a tie) gives SKIPPED; a crash after the call leaves the attempt open and the next run marks the message UNKNOWN without a second send; rejection is FAILED, timeout UNKNOWN; rate limit backs off and gives up after 5 attempts; an expired lease cannot finish the job (fencing by `attempts`); three parallel workers send 30 messages exactly once each; PROCESS_WEBHOOK jobs fail visibly until the webhook PR.
+
+Known limits: worker status changes are not audited yet (the audit policy requires a user); suppressions are not checked at dispatch yet (they arrive with opt-out in the webhook PR); budget checks belong to campaigns (Sprint 2).
+
 ### Next approved task
-Sprint 1: account endpoints and outbox worker; webhook endpoint, inbound messages and opt-out; Integrations page.
+Sprint 1: webhook endpoint, inbound messages and opt-out; then the Integrations page.
 
 ### Changed files
 `backend/alembic/versions/0001_foundation.py`, `frontend/e2e/foundation.spec.ts`, `docs/PROGRESS.md`.
+
+Accounts and worker branch: `backend/app/api/deps.py`, `backend/app/api/routes/accounts.py`, `backend/app/db/session.py`, `backend/app/main.py`, `backend/app/repositories/accounts.py`, `backend/app/schemas/accounts.py`, `backend/app/services/accounts.py`, `backend/app/workers/`, `backend/tests/integration/conftest.py`, `backend/tests/integration/test_accounts_api.py`, `backend/tests/integration/test_outbox_worker.py`, `backend/tests/integration/test_role_matrix.py`, `backend/tests/unit/test_api.py`, `compose.yaml`, `docs/PROGRESS.md`.
 
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

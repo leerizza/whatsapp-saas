@@ -1,0 +1,359 @@
+"""The PostgreSQL outbox worker (D9). Run with: python -m app.workers.outbox
+
+Rules this module keeps (TDD 6, D8):
+- No database transaction stays open across a provider call.
+- A message_attempts row is committed before every send. A job found with an open attempt
+  (its lease expired mid-call, or the worker crashed) makes the message UNKNOWN; it is
+  never sent again automatically.
+- Fresh records are checked immediately before a send: account status and consent.
+- A job is finished only by the lease holder: `attempts` acts as a fencing token, so a
+  worker whose lease expired cannot overwrite the work of the worker that took over.
+"""
+
+import logging
+import random
+import signal
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+import httpx
+from sqlalchemy import Connection, text
+
+from app.core.config import get_settings
+from app.core.logging import configure_logging
+from app.db.session import Database, build_engine
+from app.integrations.whatsapp import build_adapter
+from app.integrations.whatsapp.base import (
+    Accepted,
+    Account,
+    MessagingAdapter,
+    Recipient,
+    Rejected,
+    TemplateMessage,
+    Unknown,
+)
+
+logger = logging.getLogger(__name__)
+
+MAX_ATTEMPTS = 5
+LEASE_SECONDS = 60
+BASE_DELAY_SECONDS = 10.0
+MAX_DELAY_SECONDS = 900.0
+
+
+@dataclass(frozen=True)
+class Job:
+    id: UUID
+    tenant_id: UUID
+    kind: str
+    attempts: int
+
+
+class Retry(Exception):
+    """A definite, transient failure: try the job again later."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def backoff(attempts: int, jitter: Callable[[float], float]) -> float:
+    delay: float = min(BASE_DELAY_SECONDS * 2.0 ** max(attempts - 1, 0), MAX_DELAY_SECONDS)
+    return delay + jitter(delay)
+
+
+def _row(connection: Connection, sql: str, **params: Any) -> dict[str, Any] | None:
+    row = connection.execute(text(sql), params).mappings().first()
+    return None if row is None else dict(row)
+
+
+class OutboxWorker:
+    def __init__(
+        self,
+        database: Database,
+        adapter: MessagingAdapter,
+        jitter: Callable[[float], float] = lambda delay: random.uniform(0, delay / 5),  # noqa: S311
+    ) -> None:
+        self._database = database
+        self._adapter = adapter
+        self._jitter = jitter
+        self._handlers: dict[str, Callable[[Job], None]] = {
+            "VALIDATE_ACCOUNT": self._validate_account,
+            "SEND_MESSAGE": self._send_message,
+        }
+
+    # Claiming and finishing ---------------------------------------------------------
+
+    def claim(self, limit: int = 10) -> list[Job]:
+        with self._database.unscoped_transaction() as connection:
+            rows = connection.execute(
+                text("SELECT * FROM app.claim_outbox_jobs(:limit, :lease)"),
+                {"limit": limit, "lease": LEASE_SECONDS},
+            ).mappings()
+            return [Job(row["id"], row["tenant_id"], row["kind"], row["attempts"]) for row in rows]
+
+    @staticmethod
+    def _finish(connection: Connection, job: Job, state: str, error: str | None = None) -> bool:
+        changed = connection.execute(
+            text(
+                "UPDATE app.outbox_jobs SET state = :state, lease_until = NULL,"
+                " last_error = :error, updated_at = now()"
+                " WHERE id = :id AND state = 'LEASED' AND attempts = :attempts"
+            ),
+            {"state": state, "error": error, "id": job.id, "attempts": job.attempts},
+        ).rowcount
+        return bool(changed == 1)
+
+    def _reschedule(self, job: Job, reason: str) -> None:
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            if job.attempts >= MAX_ATTEMPTS:
+                self._finish(connection, job, "FAILED", reason[:256])
+                return
+            connection.execute(
+                text(
+                    "UPDATE app.outbox_jobs SET state = 'PENDING', lease_until = NULL,"
+                    " available_at = now() + make_interval(secs => :delay),"
+                    " last_error = :error, updated_at = now()"
+                    " WHERE id = :id AND state = 'LEASED' AND attempts = :attempts"
+                ),
+                {
+                    "delay": backoff(job.attempts, self._jitter),
+                    "error": reason[:256],
+                    "id": job.id,
+                    "attempts": job.attempts,
+                },
+            )
+
+    def run_once(self, limit: int = 10) -> int:
+        jobs = self.claim(limit)
+        for job in jobs:
+            self.process(job)
+        return len(jobs)
+
+    def process(self, job: Job) -> None:
+        handler = self._handlers.get(job.kind)
+        if handler is None:
+            # Handled in a later pull request (webhooks). Kept visible, never dropped silently.
+            with self._database.worker_transaction(job.tenant_id) as connection:
+                self._finish(connection, job, "FAILED", f"no handler for {job.kind}")
+            return
+        try:
+            handler(job)
+        except Retry as exc:
+            self._reschedule(job, exc.reason)
+        except Exception as exc:
+            logger.exception("outbox job failed", extra={"job_id": str(job.id), "kind": job.kind})
+            self._reschedule(job, type(exc).__name__)
+
+    # Account validation -------------------------------------------------------------
+
+    def _validate_account(self, job: Job) -> None:
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            row = _row(
+                connection,
+                "SELECT a.id, a.waba_id, a.phone_number_id, a.status FROM app.outbox_jobs j"
+                " JOIN app.whatsapp_accounts a ON a.tenant_id = j.tenant_id AND a.id = j.account_id"
+                " WHERE j.id = :id",
+                id=job.id,
+            )
+            if row is None or row["status"] == "DISCONNECTED":
+                self._finish(connection, job, "DONE")
+                return
+        check = self._adapter.validate_account(
+            Account(row["waba_id"], row["phone_number_id"], row["status"])
+        )
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            # A disconnect that happened meanwhile wins.
+            connection.execute(
+                text(
+                    "UPDATE app.whatsapp_accounts SET status = :status, last_verified_at = now(),"
+                    " updated_at = now() WHERE id = :id AND status <> 'DISCONNECTED'"
+                ),
+                {"status": check.status, "id": row["id"]},
+            )
+            self._finish(connection, job, "DONE")
+
+    # Sending ------------------------------------------------------------------------
+
+    def _send_message(self, job: Job) -> None:
+        prepared = self._prepare_send(job)
+        if prepared is None:
+            return
+        account, message, attempt_no = prepared
+        result = self._adapter.send_template(account, message)
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            if isinstance(result, Accepted):
+                self._close_attempt(connection, message.message_id, attempt_no, "ACCEPTED", None)
+                connection.execute(
+                    text(
+                        "UPDATE app.messages SET status = 'ACCEPTED',"
+                        " provider_message_id = :provider, last_error_code = NULL,"
+                        " updated_at = now() WHERE id = :id"
+                    ),
+                    {"provider": result.provider_message_id, "id": message.message_id},
+                )
+                self._finish(connection, job, "DONE")
+            elif isinstance(result, Unknown):
+                self._close_attempt(connection, message.message_id, attempt_no, "UNKNOWN", None)
+                self._set_status(connection, message.message_id, "UNKNOWN", "UNKNOWN")
+                self._finish(connection, job, "DONE", result.reason[:256])
+            elif isinstance(result, Rejected):
+                self._close_attempt(
+                    connection, message.message_id, attempt_no, "REJECTED", result.code
+                )
+                if result.retryable and job.attempts < MAX_ATTEMPTS:
+                    self._set_status(connection, message.message_id, "PENDING", result.code)
+                else:
+                    self._set_status(connection, message.message_id, "FAILED", result.code)
+                    self._finish(connection, job, "DONE", result.reason[:256])
+        if isinstance(result, Rejected) and result.retryable and job.attempts < MAX_ATTEMPTS:
+            raise Retry(result.reason)
+
+    def _prepare_send(self, job: Job) -> tuple[Account, TemplateMessage, int] | None:
+        """Checks fresh records and commits the attempt. None when nothing may be sent."""
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            row = _row(
+                connection,
+                "SELECT m.id, m.status, m.payload, m.contact_id, m.account_id,"
+                " a.waba_id, a.phone_number_id, a.status AS account_status, c.phone_e164"
+                " FROM app.outbox_jobs j"
+                " JOIN app.messages m ON m.tenant_id = j.tenant_id AND m.id = j.message_id"
+                " JOIN app.whatsapp_accounts a ON a.tenant_id = m.tenant_id AND a.id = m.account_id"
+                " JOIN app.contacts c ON c.tenant_id = m.tenant_id AND c.id = m.contact_id"
+                " WHERE j.id = :id FOR UPDATE OF m",
+                id=job.id,
+            )
+            if row is None or row["status"] not in ("PENDING", "QUEUED"):
+                self._finish(connection, job, "DONE")
+                return None
+            message_id = row["id"]
+            # An open attempt means an earlier call may have reached the provider (D8).
+            open_attempt = connection.execute(
+                text(
+                    "SELECT attempt_no FROM app.message_attempts"
+                    " WHERE message_id = :id AND outcome IS NULL"
+                ),
+                {"id": message_id},
+            ).scalar()
+            if open_attempt is not None:
+                self._close_attempt(connection, message_id, open_attempt, "UNKNOWN", "LEASE")
+                self._set_status(connection, message_id, "UNKNOWN", "LEASE_EXPIRED")
+                self._finish(connection, job, "DONE", "lease expired after an attempt")
+                return None
+            if row["account_status"] != "CONNECTED":
+                self._set_status(
+                    connection, message_id, "SKIPPED", f"ACCOUNT_{row['account_status']}"
+                )
+                self._finish(connection, job, "DONE")
+                return None
+            if not self._has_consent(connection, row["contact_id"]):
+                self._set_status(connection, message_id, "SKIPPED", "NO_CONSENT")
+                self._finish(connection, job, "DONE")
+                return None
+            user_id = connection.execute(
+                text(
+                    "SELECT value FROM app.contact_identities WHERE contact_id = :contact"
+                    " AND account_id = :account AND kind = 'PROVIDER_USER_ID'"
+                    " ORDER BY last_seen_at DESC LIMIT 1"
+                ),
+                {"contact": row["contact_id"], "account": row["account_id"]},
+            ).scalar()
+            if not (row["phone_e164"] or user_id):
+                self._set_status(connection, message_id, "SKIPPED", "NO_RECIPIENT")
+                self._finish(connection, job, "DONE")
+                return None
+            attempt_no = int(
+                connection.execute(
+                    text(
+                        "SELECT coalesce(max(attempt_no), 0) + 1 FROM app.message_attempts"
+                        " WHERE message_id = :id"
+                    ),
+                    {"id": message_id},
+                ).scalar_one()
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO app.message_attempts (tenant_id, message_id, attempt_no)"
+                    " VALUES (:tenant, :id, :no)"
+                ),
+                {"tenant": job.tenant_id, "id": message_id, "no": attempt_no},
+            )
+            connection.execute(
+                text(
+                    "UPDATE app.messages SET status = 'QUEUED', attempt_count = :no,"
+                    " updated_at = now() WHERE id = :id"
+                ),
+                {"no": attempt_no, "id": message_id},
+            )
+            payload = row["payload"]
+            message = TemplateMessage(
+                message_id=str(message_id),
+                recipient=Recipient(phone_e164=row["phone_e164"], user_id=user_id),
+                template_name=str(payload.get("template_name", "")),
+                language=str(payload.get("language", "")),
+                components=list(payload.get("components", [])),
+            )
+            account = Account(row["waba_id"], row["phone_number_id"], row["account_status"])
+        return account, message, attempt_no
+
+    @staticmethod
+    def _has_consent(connection: Connection, contact_id: UUID) -> bool:
+        """Absence of a grant denies; revoke wins on equal timestamps (ERD integrity rules)."""
+        latest = connection.execute(
+            text(
+                "SELECT action FROM app.contact_consents WHERE contact_id = :id"
+                " ORDER BY occurred_at DESC, (action = 'REVOKED') DESC, created_at DESC LIMIT 1"
+            ),
+            {"id": contact_id},
+        ).scalar()
+        return bool(latest == "GRANTED")
+
+    @staticmethod
+    def _close_attempt(
+        connection: Connection, message_id: Any, attempt_no: int, outcome: str, code: str | None
+    ) -> None:
+        connection.execute(
+            text(
+                "UPDATE app.message_attempts SET outcome = :outcome, error_code = :code,"
+                " finished_at = now(), updated_at = now()"
+                " WHERE message_id = :id AND attempt_no = :no AND outcome IS NULL"
+            ),
+            {"outcome": outcome, "code": code, "id": message_id, "no": attempt_no},
+        )
+
+    @staticmethod
+    def _set_status(connection: Connection, message_id: Any, status: str, code: str | None) -> None:
+        connection.execute(
+            text(
+                "UPDATE app.messages SET status = :status, last_error_code = :code,"
+                " updated_at = now() WHERE id = :id"
+            ),
+            {"status": status, "code": code, "id": message_id},
+        )
+
+
+def main() -> None:  # pragma: no cover - process wiring, exercised by `make up`
+    configure_logging()
+    settings = get_settings()
+    database = Database(build_engine(settings.database_url.get_secret_value()))
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    with httpx.Client(timeout=10, follow_redirects=False) as http:
+        worker = OutboxWorker(database, build_adapter(settings, http))
+        logger.info("outbox worker started", extra={"mode": settings.messaging_mode})
+        while not stop.is_set():
+            try:
+                if worker.run_once() == 0:
+                    stop.wait(1.0)
+            except Exception:
+                logger.exception("outbox poll failed")
+                stop.wait(5.0)
+    database.dispose()
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()
