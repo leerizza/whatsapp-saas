@@ -93,7 +93,7 @@ All tenant tables have `id UUID PK`, `tenant_id UUID NOT NULL FK tenants(id)`, `
 | `tenant_members` | tenant | user_id UUID, role OWNER/ADMIN/OPERATOR/VIEWER, status ACTIVE/REVOKED; UNIQUE(tenant_id,user_id); a tenant always keeps one active owner | user_id → profiles |
 | `workspace_invitations` | tenant | email (lowercase), role ADMIN/OPERATOR/VIEWER, status PENDING/ACCEPTED/CANCELLED/EXPIRED, invited_by, expires_at, accepted_by nullable, accepted_at nullable; partial UNIQUE(tenant_id,email) while PENDING | invited_by, accepted_by → profiles |
 | `whatsapp_accounts` | tenant | label, waba_id text, phone_number_id text, mode, status, last_verified_at, webhook_status; UNIQUE(mode,phone_number_id) globally (mock IDs synthetic) | — |
-| `account_credentials` | tenant | account_id UUID, ciphertext bytea, nonce bytea, key_version, rotated_at; UNIQUE(tenant_id,account_id) | account_id → whatsapp_accounts |
+| `account_credentials` | tenant | account_id UUID, ciphertext bytea, nonce bytea, key_version, rotated_at; UNIQUE(tenant_id,account_id). Deferred until tenant credentials are approved (D15) | account_id → whatsapp_accounts |
 | `contacts` | tenant | full_name, phone_e164 nullable, external_reference nullable, email nullable, status, custom_attributes JSONB, tags text[], last_interaction_at, archived_at; partial UNIQUE(tenant_id,phone_e164), partial UNIQUE(tenant_id,external_reference) | — |
 | `contact_identities` | tenant | contact_id, account_id, kind PHONE/PROVIDER_USER_ID, value, first_seen_at, last_seen_at; UNIQUE(tenant_id,account_id,kind,value) | contact_id → contacts, account_id → whatsapp_accounts |
 | `suppressions` | tenant | identifier_hash (keyed hash), reason, occurred_at; UNIQUE(tenant_id,identifier_hash); survives contact deletion | — |
@@ -117,7 +117,7 @@ All tenant tables have `id UUID PK`, `tenant_id UUID NOT NULL FK tenants(id)`, `
 | `automation_rules` | tenant | name, trigger_type, conditions JSONB, actions JSONB, enabled, revision | — |
 | `automation_runs` | tenant | rule_id, trigger_key, state, outcome JSONB; UNIQUE(tenant_id,rule_id,trigger_key) | rule_id → automation_rules |
 | `webhook_events` | tenant | account_id, event_key, payload JSONB, processing_state, received_at, processed_at; UNIQUE(tenant_id,account_id,event_key) | account_id → whatsapp_accounts |
-| `webhook_quarantine` | global | id UUID PK, payload JSONB, reason, received_at, expires_at; operations role only | — |
+| `webhook_quarantine` | global | id UUID PK, payload JSONB, reason, received_at, expires_at; written only through `ingest_webhook`, unreadable by runtime roles (D11) | — |
 | `outbox_jobs` | tenant | message_id nullable, webhook_event_id nullable, kind, state, available_at, lease_until, attempts, dedup_key; UNIQUE(tenant_id,dedup_key) | message_id → messages, webhook_event_id → webhook_events |
 | `usage_records` | tenant | message_id, kind RESERVE/RELEASE/ACTUAL, amount_minor bigint, currency, pricing_rate_id nullable, source_ref, event_key; UNIQUE(tenant_id,event_key) | message_id → messages, pricing_rate_id → pricing_rates |
 | `workspace_limits` | tenant | period_start, period_end, currency, limit_minor, reserved_minor, settled_minor, frequency_cap, timezone, quiet_hours JSONB; UNIQUE(tenant_id,period_start,currency) | — |
