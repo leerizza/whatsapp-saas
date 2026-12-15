@@ -1,0 +1,45 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import Depends, Header, Query, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from app.core.errors import ApiError, unauthenticated
+from app.core.security import Principal, TokenVerifier
+from app.services.workspaces import WorkspaceService
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+def get_principal(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> Principal:
+    if credentials is None:
+        raise unauthenticated()
+    verifier: TokenVerifier = request.app.state.verifier
+    return verifier.verify(credentials.credentials)
+
+
+def get_workspace_id(
+    id: UUID,
+    _: Annotated[Principal, Depends(get_principal)],
+    x_workspace_id: Annotated[UUID, Header()],
+) -> UUID:
+    """The header must match the path (D4). It selects context; it never authorizes."""
+    if x_workspace_id != id:
+        raise ApiError(400, "WORKSPACE_MISMATCH", "The workspace header does not match the URL.")
+    return id
+
+
+def get_service(request: Request) -> WorkspaceService:
+    service: WorkspaceService = request.app.state.workspaces
+    return service
+
+
+CurrentUser = Annotated[Principal, Depends(get_principal)]
+WorkspaceId = Annotated[UUID, Depends(get_workspace_id)]
+Workspaces = Annotated[WorkspaceService, Depends(get_service)]
+IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)]
+Cursor = Annotated[str | None, Query(max_length=512)]
+Limit = Annotated[int, Query(ge=1, le=100)]

@@ -1,3 +1,5 @@
+> Historical: this prompt started the project. To continue, use `docs/HANDOVER.md`.
+
 # First Claude Code prompt (copy below)
 
 Read CLAUDE.md and all project documentation in docs/. Inspect the current repository. Treat this as a specification-only seed, not a completed application.

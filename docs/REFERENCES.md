@@ -3,6 +3,9 @@ Reviewed relevant public documentation on 15 December 2026; provider rules and v
 - WhatsApp Business policy (prohibited uses, consent, enforcement): https://business.whatsapp.com/policy/preview?lang=id_ID
 - WhatsApp platform overview: https://developers.facebook.com/documentation/business-messaging/whatsapp/overview
 - Webhooks: https://developers.facebook.com/docs/graph-api/webhooks/getting-started/webhooks-for-whatsapp/
+- Business-scoped user IDs: https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids/
+- Pricing: https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing
+- Supabase local development: https://supabase.com/docs/guides/local-development
 - Graph webhook guide: https://developers.facebook.com/docs/graph-api/webhooks/getting-started
 - Templates: https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account/message_templates/
 - Supabase JWT: https://supabase.com/docs/guides/auth/jwts

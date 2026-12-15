@@ -1,0 +1,38 @@
+# Our own services only. Supabase is started by the Supabase CLI (decision D1). Use `make up`.
+name: whatsapp-saas
+
+services:
+  api:
+    build: ./backend
+    command: uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000 --reload --reload-dir app
+    ports: ["127.0.0.1:8000:8000"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: ["./backend/app:/srv/app:ro"]
+    environment:
+      APP_ENV: ${APP_ENV}
+      MESSAGING_MODE: ${MESSAGING_MODE}
+      ENABLE_PRODUCTION_SEND: ${ENABLE_PRODUCTION_SEND}
+      CORS_ORIGINS: ${CORS_ORIGINS}
+      SUPABASE_JWT_ISSUER: ${SUPABASE_JWT_ISSUER}
+      SUPABASE_JWT_AUDIENCE: ${SUPABASE_JWT_AUDIENCE}
+      SUPABASE_JWKS_URL: http://host.docker.internal:54321/auth/v1/.well-known/jwks.json
+      DATABASE_URL: postgresql+psycopg://app_api:${APP_API_DB_PASSWORD}@host.docker.internal:54322/postgres
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  web:
+    build: ./frontend
+    ports: ["127.0.0.1:5173:5173"]
+    volumes:
+      - ./frontend/src:/srv/src:ro
+      - ./frontend/index.html:/srv/index.html:ro
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL}
+      VITE_SUPABASE_URL: ${VITE_SUPABASE_URL}
+      VITE_SUPABASE_PUBLISHABLE_KEY: ${VITE_SUPABASE_PUBLISHABLE_KEY}
+    depends_on:
+      api:
+        condition: service_healthy

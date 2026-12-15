@@ -1,0 +1,56 @@
+[project]
+name = "whatsapp-saas-api"
+version = "0.1.0"
+description = "WhatsApp Campaign & Automation Platform API"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+  "alembic==1.20.1",
+  "cryptography==51.0.1",
+  "email-validator>=2.2,<3",
+  "fastapi==0.168.1",
+  "httpx==0.29.0",
+  "psycopg[binary]==3.3.10",
+  "pydantic==2.14.4",
+  "pydantic-settings==2.16.4",
+  "pyjwt==2.15.1",
+  "sqlalchemy==2.1.10",
+  "tzdata",
+  "uvicorn==0.57.0",
+]
+
+[dependency-groups]
+dev = [
+  "mypy==2.4.1",
+  "openapi-spec-validator==0.9.0",
+  "pip-audit",
+  "pytest==9.2.0",
+  "pyyaml==6.0.3",
+  "ruff==0.17.7",
+  "types-jsonschema",
+  "types-pyyaml",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
+
+[tool.ruff.lint.isort]
+known-third-party = ["alembic"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["app", "scripts", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+addopts = "-q --strict-markers"
