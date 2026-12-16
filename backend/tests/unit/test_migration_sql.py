@@ -22,6 +22,14 @@ MESSAGING_TABLES = (
     "outbox_jobs",
     "webhook_quarantine",
 )
+SPRINT_2_TABLES = (
+    "contact_groups",
+    "contact_group_members",
+    "templates",
+    "template_versions",
+    "import_jobs",
+    "import_job_errors",
+)
 TRIGGER_FUNCTIONS = {"keep_last_owner", "reject_future_consent"}
 
 
@@ -47,6 +55,7 @@ def test_every_table_has_forced_rls_and_a_policy(upgrade_sql: str) -> None:
         "audit_logs",
         "idempotency_keys",
         *MESSAGING_TABLES,
+        *SPRINT_2_TABLES,
     }
     for table in tables:
         assert f"ALTER TABLE app.{table} ENABLE ROW LEVEL SECURITY" in upgrade_sql

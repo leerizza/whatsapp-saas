@@ -308,10 +308,40 @@ Adds exactly the Sprint 2 additions that `DECISIONS.md` listed as missing, recor
 - **Import file policy** is still unapproved: `[storage]` is `enabled = false` in `supabase/config.toml`, and the 10 MiB cap and retention window are not owner-approved. SECURITY states 30 days for raw import files while `DECISIONS.md` records the retention targets as not approved; that conflict needs the owner's decision before the import PR.
 
 ### Changed files
-`docs/API_CONTRACT.yaml`, `docs/STATIC_VALIDATION.txt`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `frontend/src/types/api.ts`.
+Contract branch: `docs/API_CONTRACT.yaml`, `docs/STATIC_VALIDATION.txt`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `frontend/src/types/api.ts`.
+
+Schema branch: `backend/alembic/versions/0003_contacts_templates.py`, `backend/tests/integration/test_contacts_schema.py`, `backend/tests/unit/test_migration_sql.py`, `docs/ERD.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md`.
+
+### Migration 0003 (PR 2 of the plan)
+Branch `feat/sprint-2-schema`, on top of the contract branch. Six tables, the member policies 0002 deferred, and the outbox changes recorded as D19. No function is added, so the privileged functions stay at five.
+
+| Object | What it holds |
+|---|---|
+| `contact_groups`, `contact_group_members` | Groups, unique per name in a workspace; deleting a group cascades to membership rows only |
+| `templates`, `template_versions` | One template per account, name and language; one row per submitted shape, so a campaign can hold an immutable reference |
+| `import_jobs`, `import_job_errors` | The stored file, the mapping it was read with, the preview version binding both, and one row per rejected cell with a reason but never the cell value |
+| `app.contacts` | Column grants widened for the import worker, a GIN index for the tag filter, and the member policies: read for owner, admin and operator, writes for owner and admin |
+| `app.contact_consents`, `app.suppressions` | Operators may record an opt-out and nothing else, which is what the contract allows them |
+| `app.outbox_jobs` | Four new kinds, `import_job_id` and `template_version_id`, named checks replacing the two unnamed ones, and endpoints that may enqueue and read only their own kinds |
+
+### Executed for migration 0003
+| Check | Command | Result |
+|---|---|---|
+| Both new files compile | `python -m py_compile` | PASS |
+| The properties `tests/unit/test_migration_sql.py` asserts, plus reversibility | Script that imports the migration with a stubbed `alembic.op` and records its statements (66 on the way up, 28 down) | PASS: no percent sign, no password, no `BYPASSRLS`, no Supabase role, no reach into `auth`; every new table has forced RLS and an `app_api` policy and is dropped again; every index, policy and column privilege added to an older table is removed again; the outbox keeps one kind list and one reference check and the downgrade restores the unnamed shape 0002 created; parentheses balance in every statement; every contract status and state is accepted; no line over 100 characters |
+
+### Not executed for migration 0003
+| Check | Status | Reason |
+|---|---|---|
+| `alembic upgrade head`, `alembic downgrade`, round trip 0002 to 0003 | NOT_RUN | Needs PostgreSQL |
+| `tests/integration/test_contacts_schema.py` (11 tests written in this PR) | NOT_RUN | Needs the database; the suite fails rather than skips without one |
+| `ruff format --check`, `ruff check`, `mypy`, `make test`, `make e2e`, `make scan` | NOT_RUN | The toolchain is not installed on this machine and the package index became unreachable mid-session. Formatting was kept to the house style by hand and the 100-character limit checked by script, but ruff and mypy have not seen these files |
+| Mutation checks | NOT_RUN | They need the integration suite |
+
+The owner runs on macOS: `make up`, then `make test-integration`, then `alembic downgrade 0002` and `alembic upgrade head` on the disposable database. Expect `make check` to be the first gate that can still fail, because ruff and mypy have not run.
 
 ### Next approved task
-Migration 0003 (PR 2 of the plan): the Sprint 2 tables, the widened `outbox_jobs` kind and reference checks, the `import_job_id` column, the extended column grants on `app.contacts`, and the member RLS policies that `0002_messaging.py` deferred to Sprint 2. It must be implemented and tested on the macOS stack; nothing about it can be proven on this machine.
+Run migration 0003 and its tests on the macOS stack, then PR 3 of the plan: the contact, group and consent endpoints. PR 3 needs D13 confirmed, because the opt-out words decide what an inbound stop records; PR 4 (import) additionally needs the file policy and private storage enabled.
 
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.
