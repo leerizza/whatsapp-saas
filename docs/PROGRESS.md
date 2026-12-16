@@ -237,8 +237,8 @@ Audit of `main` from a Windows workstation that reaches the repository over a WS
 | Working tree and branch | Clean, on `main` | `git status`, `git log` |
 | Contract document | PASS, parses as OpenAPI 3.1.0 v1.2.0 with 59 paths, 73 operations, 60 schemas; matches `STATIC_VALIDATION.txt` | PyYAML parse (structure only, not `openapi-spec-validator`) |
 | `make check`, `make test`, `make test-integration`, `make e2e`, `make scan` | NOT_RUN | Need the macOS Docker stack; this machine is not the development environment |
-| GitHub Actions on `main` after #14 | NOT_VERIFIED | No `gh` and no API access from this machine. The owner confirms the run before Sprint 2 starts |
-| Browser tests for the #14 change | Still NOT_RUN locally | Recorded above; they ran in META_TEST, so CI in MOCK is the only coverage, pending the check in the row above |
+| GitHub Actions on `main` after #14 | PASS | Confirmed later the same day once `gh` was available: run 49613521962 on `main`, success. Runs 49742882144 (#15) and 49754637444 (#16) are also green |
+| Browser tests for the #14 change | PASS in CI | They never ran locally, because the stack was in META_TEST; the green `integration` job on `main` runs them in MOCK |
 
 ### Sprint 1 exit against the roadmap
 | Deliverable | State |
@@ -308,10 +308,68 @@ Adds exactly the Sprint 2 additions that `DECISIONS.md` listed as missing, recor
 - **Import file policy** is still unapproved: `[storage]` is `enabled = false` in `supabase/config.toml`, and the 10 MiB cap and retention window are not owner-approved. SECURITY states 30 days for raw import files while `DECISIONS.md` records the retention targets as not approved; that conflict needs the owner's decision before the import PR.
 
 ### Changed files
-`docs/API_CONTRACT.yaml`, `docs/STATIC_VALIDATION.txt`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `frontend/src/types/api.ts`.
+Contract branch: `docs/API_CONTRACT.yaml`, `docs/STATIC_VALIDATION.txt`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `frontend/src/types/api.ts`.
+
+Schema branch: `backend/alembic/versions/0003_contacts_templates.py`, `backend/tests/integration/test_contacts_schema.py`, `backend/tests/unit/test_migration_sql.py`, `docs/ERD.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md`.
+
+### Migration 0003 (PR 2 of the plan)
+Branch `feat/sprint-2-schema`, on top of the contract branch. Six tables, the member policies 0002 deferred, and the outbox changes recorded as D19. No function is added, so the privileged functions stay at five.
+
+| Object | What it holds |
+|---|---|
+| `contact_groups`, `contact_group_members` | Groups, unique per name in a workspace; deleting a group cascades to membership rows only |
+| `templates`, `template_versions` | One template per account, name and language; one row per submitted shape, so a campaign can hold an immutable reference |
+| `import_jobs`, `import_job_errors` | The stored file, the mapping it was read with, the preview version binding both, and one row per rejected cell with a reason but never the cell value |
+| `app.contacts` | Column grants widened for the import worker, a GIN index for the tag filter, and the member policies: read for owner, admin and operator, writes for owner and admin |
+| `app.contact_consents`, `app.suppressions` | Operators may record an opt-out and nothing else, which is what the contract allows them |
+| `app.outbox_jobs` | Four new kinds, `import_job_id` and `template_version_id`, named checks replacing the two unnamed ones, and endpoints that may enqueue and read only their own kinds |
+
+### Executed for migration 0003
+| Check | Command | Result |
+|---|---|---|
+| Both new files compile | `python -m py_compile` | PASS |
+| The properties `tests/unit/test_migration_sql.py` asserts, plus reversibility | Script that imports the migration with a stubbed `alembic.op` and records its statements (66 on the way up, 28 down) | PASS: no percent sign, no password, no `BYPASSRLS`, no Supabase role, no reach into `auth`; every new table has forced RLS and an `app_api` policy and is dropped again; every index, policy and column privilege added to an older table is removed again; the outbox keeps one kind list and one reference check and the downgrade restores the unnamed shape 0002 created; parentheses balance in every statement; every contract status and state is accepted; no line over 100 characters |
+
+### Not executed for migration 0003
+| Check | Status | Reason |
+|---|---|---|
+| `alembic upgrade head`, `alembic downgrade`, round trip 0002 to 0003 | NOT_RUN | Needs PostgreSQL |
+| `tests/integration/test_contacts_schema.py` (11 tests written in this PR) | NOT_RUN | Needs the database; the suite fails rather than skips without one |
+| `ruff format --check`, `ruff check`, `mypy`, `make test`, `make e2e`, `make scan` | NOT_RUN | The toolchain is not installed on this machine and the package index became unreachable mid-session. Formatting was kept to the house style by hand and the 100-character limit checked by script, but ruff and mypy have not seen these files |
+| Mutation checks | NOT_RUN | They need the integration suite |
+
+### First CI run of the schema branch, PR #17: FAILED, then fixed
+Run 49752973332. Both jobs failed, which is what the missing local toolchain predicted, and the integration job found a real defect.
+
+| Job | Result | Cause |
+|---|---|---|
+| `checks` | FAIL | `ruff format --check`: two files needed reformatting, and `ruff check` flagged S608 on the constraint-probe string |
+| `integration` | FAIL, 4 of 91 | `app.templates.name` used `CHECK (name ~ '^[a-z0-9_]{1,512}$')`. PostgreSQL caps a bounded repetition at 255 and rejects the expression when it compiles it, which happens on first use rather than when the constraint is created, so the migration applied and every insert of a template then failed with `invalid_regular_expression` (2201B) |
+
+Fixed on the same branch: the length is now `char_length(name) BETWEEN 1 AND 512` with the pattern `^[a-z0-9_]+$`; the two files are formatted with ruff 0.17.7, the version the project pins, installed in a scratch environment once the package index became reachable again; the probe string carries a narrow `# noqa: S608` with its reason. `ruff format --check` and `ruff check` now pass on all three files here.
+
+`tests/unit/test_migration_sql.py` gains `test_regular_expressions_stay_within_postgresql_limits`, so the next migration cannot reintroduce a bound above 255. The other 87 integration tests passed on the first run, which means migration 0003 applied, downgraded and upgraded cleanly against PostgreSQL and the new policies behaved; the four failures were all this one constraint.
+
+### Second CI run of PR #17: `checks` PASS, round trip FAILED, then fixed
+Run 49756045445. `checks` passed, so ruff, mypy, the contract and the unit tests, including the new bound test, are green. The integration job was down to one failure, `test_migration_round_trip`: the downgrade restored 0002's narrow `kind` check while rows of the four new kinds were still in `outbox_jobs`, and PostgreSQL refused the constraint.
+
+The downgrade now deletes queued work of those four kinds first. The features that produce it are removed by the same migration together with the tables it points at, so nothing that outlives 0003 is lost. FORCE row level security applies to the table owner as well, so that one delete lifts FORCE and restores it immediately; no policy is touched.
+
+### Third CI run of PR #17: PASS
+Run 49756903482, every job green on commit `eed393e`.
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract, generated types | `make check` | PASS |
+| Unit and component tests | `make test` | PASS, 97 backend (8 new, including the repetition-bound test) and 12 frontend |
+| Database, RLS, round trip 0002 to 0003 and back | `make test-integration` | PASS, 91 (11 new schema tests) |
+| Browser tests | `make e2e` | PASS, 4 of 4 |
+| Secret scan and dependency audit | `make scan` | PASS |
+
+Migration 0003 therefore applies, downgrades and upgrades again on a disposable PostgreSQL, and the new policies behave as the tests describe. Mutation checks are still NOT_RUN: they need someone to disable one guard at a time locally, which needs the macOS stack.
 
 ### Next approved task
-Migration 0003 (PR 2 of the plan): the Sprint 2 tables, the widened `outbox_jobs` kind and reference checks, the `import_job_id` column, the extended column grants on `app.contacts`, and the member RLS policies that `0002_messaging.py` deferred to Sprint 2. It must be implemented and tested on the macOS stack; nothing about it can be proven on this machine.
+Run migration 0003 and its tests on the macOS stack, then PR 3 of the plan: the contact, group and consent endpoints. PR 3 needs D13 confirmed, because the opt-out words decide what an inbound stop records; PR 4 (import) additionally needs the file policy and private storage enabled.
 
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

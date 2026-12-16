@@ -22,6 +22,14 @@ MESSAGING_TABLES = (
     "outbox_jobs",
     "webhook_quarantine",
 )
+SPRINT_2_TABLES = (
+    "contact_groups",
+    "contact_group_members",
+    "templates",
+    "template_versions",
+    "import_jobs",
+    "import_job_errors",
+)
 TRIGGER_FUNCTIONS = {"keep_last_owner", "reject_future_consent"}
 
 
@@ -47,6 +55,7 @@ def test_every_table_has_forced_rls_and_a_policy(upgrade_sql: str) -> None:
         "audit_logs",
         "idempotency_keys",
         *MESSAGING_TABLES,
+        *SPRINT_2_TABLES,
     }
     for table in tables:
         assert f"ALTER TABLE app.{table} ENABLE ROW LEVEL SECURITY" in upgrade_sql
@@ -64,6 +73,15 @@ def test_functions_pin_search_path_and_exclude_public(upgrade_sql: str) -> None:
     assert upgrade_sql.count("SECURITY DEFINER") == 5
     for name in set(functions) - TRIGGER_FUNCTIONS:
         assert re.search(rf"REVOKE ALL ON FUNCTION app\.{name}\(.*?\) FROM PUBLIC", upgrade_sql)
+
+
+def test_regular_expressions_stay_within_postgresql_limits(upgrade_sql: str) -> None:
+    """A repetition count above 255 is rejected when PostgreSQL compiles the expression,
+    which happens on first use and not when the migration creates the constraint."""
+    bounds = re.findall(r"\{(\d+)(?:,(\d+))?\}", upgrade_sql)
+    counts = [int(value) for pair in bounds for value in pair if value]
+    assert counts, "no bounded repetition found; the pattern or the SQL changed"
+    assert max(counts) <= 255
 
 
 def test_no_unsafe_statements(upgrade_sql: str) -> None:
