@@ -310,8 +310,14 @@ REVOKE_ON_OLDER_TABLES = (
 )
 
 # Restores exactly what 0002 created, without names, so a second upgrade finds the shape
-# its probes expect.
+# its probes expect. Queued work of the four kinds this migration added is deleted first:
+# the features that produce it are going away with the tables it points at, and 0002's
+# narrow check would otherwise be refused by those rows. FORCE row level security applies
+# to the table owner too, so the delete needs it lifted for the length of that statement.
 OUTBOX_RESTORE = (
+    "ALTER TABLE app.outbox_jobs NO FORCE ROW LEVEL SECURITY",
+    f"DELETE FROM app.outbox_jobs WHERE kind IN ({SPRINT_2_KINDS})",  # noqa: S608 - fixed list
+    "ALTER TABLE app.outbox_jobs FORCE ROW LEVEL SECURITY",
     "ALTER TABLE app.outbox_jobs DROP CONSTRAINT outbox_jobs_reference_matches_kind",
     "ALTER TABLE app.outbox_jobs DROP CONSTRAINT outbox_jobs_kind_allowed",
     "ALTER TABLE app.outbox_jobs DROP CONSTRAINT outbox_jobs_template_version_fkey",

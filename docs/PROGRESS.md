@@ -350,7 +350,12 @@ Fixed on the same branch: the length is now `char_length(name) BETWEEN 1 AND 512
 
 `tests/unit/test_migration_sql.py` gains `test_regular_expressions_stay_within_postgresql_limits`, so the next migration cannot reintroduce a bound above 255. The other 87 integration tests passed on the first run, which means migration 0003 applied, downgraded and upgraded cleanly against PostgreSQL and the new policies behaved; the four failures were all this one constraint.
 
-Still NOT_RUN here: `mypy`, the integration suite and the mutation checks. CI runs all of them on the next push.
+### Second CI run of PR #17: `checks` PASS, round trip FAILED, then fixed
+Run 49756045445. `checks` passed, so ruff, mypy, the contract and the unit tests, including the new bound test, are green. The integration job was down to one failure, `test_migration_round_trip`: the downgrade restored 0002's narrow `kind` check while rows of the four new kinds were still in `outbox_jobs`, and PostgreSQL refused the constraint.
+
+The downgrade now deletes queued work of those four kinds first. The features that produce it are removed by the same migration together with the tables it points at, so nothing that outlives 0003 is lost. FORCE row level security applies to the table owner as well, so that one delete lifts FORCE and restores it immediately; no policy is touched.
+
+Still NOT_RUN here: the integration suite itself and the mutation checks. CI runs both on the next push.
 
 ### Next approved task
 Run migration 0003 and its tests on the macOS stack, then PR 3 of the plan: the contact, group and consent endpoints. PR 3 needs D13 confirmed, because the opt-out words decide what an inbound stop records; PR 4 (import) additionally needs the file policy and private storage enabled.
