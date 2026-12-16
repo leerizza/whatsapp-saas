@@ -8,15 +8,17 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import SecretStr
 
-from app.api.routes import accounts, health, me, webhooks, workspaces
+from app.api.routes import accounts, contacts, groups, health, me, webhooks, workspaces
 from app.core.config import Settings, get_settings
 from app.core.errors import install_error_handlers
 from app.core.logging import CorrelationMiddleware, configure_logging
 from app.core.security import JwksCache, TokenVerifier
 from app.db.session import Database, build_engine
 from app.repositories.accounts import SqlAccountUnitOfWork
+from app.repositories.contacts import SqlContactUnitOfWork
 from app.repositories.workspaces import SqlUnitOfWork
 from app.services.accounts import AccountService
+from app.services.contacts import ContactService
 from app.services.webhooks import WebhookConfig, WebhookReceiver
 from app.services.workspaces import WorkspaceService
 
@@ -56,6 +58,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.accounts = AccountService(
         SqlAccountUnitOfWork(database), settings.messaging_mode, test_account
     )
+    app.state.contacts = ContactService(
+        SqlContactUnitOfWork(database), _secret(settings.suppression_hash_key)
+    )
     app.state.webhooks = WebhookReceiver(
         database,
         WebhookConfig(
@@ -76,12 +81,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
-        allow_headers=["Authorization", "Content-Type", "X-Workspace-ID", "Idempotency-Key"],
-        expose_headers=["X-Correlation-ID"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Workspace-ID",
+            "Idempotency-Key",
+            "If-Match",
+        ],
+        expose_headers=["X-Correlation-ID", "ETag"],
     )
     app.include_router(health.router)
     app.include_router(me.router)
     app.include_router(workspaces.router)
     app.include_router(accounts.router)
+    app.include_router(contacts.router)
+    app.include_router(groups.router)
     app.include_router(webhooks.router)
     return app

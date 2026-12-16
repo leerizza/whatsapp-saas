@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: WhatsApp Campaign & Automation Platform API
-  version: 1.3.0
+  version: 1.3.1
   description: Draft PoC/MVP contract. Production disabled; commercial billing/onboarding deferred. Workspace header
     is context only, never authorization. Error responses are normalized. Async 202 is acceptance of job, not delivery.
     Idempotency key reuse with different payload yields 409. JSON objects marked generic are extension points requiring
@@ -1704,7 +1704,8 @@ paths:
     get:
       operationId: list_consent
       summary: List consent history
-      description: Append-only consent and opt-out events for this contact, newest first.
+      description: Append-only consent and opt-out events for this contact, newest first. The scope filter
+        returns the events for that purpose and the revocations stored as ALL, which apply to every purpose.
       x-roles: OWNER,ADMIN
       parameters:
       - name: id
@@ -5890,7 +5891,9 @@ components:
           - REVOKED
         scope:
           type: string
+          description: A revocation always covers every purpose and is stored as ALL.
           enum:
+          - ALL
           - APPOINTMENT
           - ORDER_UPDATE
           - CUSTOMER_CARE

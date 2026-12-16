@@ -18,6 +18,7 @@ from app.repositories.accounts import AccountRepository, AccountUnitOfWork, Phon
 from app.repositories.workspaces import Row, WorkspaceRepository
 from app.schemas.accounts import Account, AccountInput, Ack
 from app.schemas.workspaces import Page, Role
+from app.services.idempotency import claim, remember
 from app.services.workspaces import (
     IDEMPOTENCY_LIFETIME,
     OWNER_ONLY,
@@ -50,6 +51,9 @@ class AccountService:
         self._test_account = test_account
         self._clock = clock
 
+    def _deadline(self) -> datetime:
+        return self._clock() + IDEMPOTENCY_LIFETIME
+
     @contextmanager
     def _authorized(
         self, principal: Principal, tenant_id: UUID, roles: frozenset[Role]
@@ -57,39 +61,6 @@ class AccountService:
         with self._uow.begin(principal, tenant_id) as (workspace, accounts):
             WorkspaceService._require(workspace, tenant_id, roles)
             yield workspace, accounts
-
-    def _replay(
-        self,
-        workspace: WorkspaceRepository,
-        tenant_id: UUID,
-        operation: str,
-        key: str,
-        digest: str,
-    ) -> dict[str, object] | None:
-        """None for a new request; the stored response for a repeated one; 409 otherwise."""
-        earlier = workspace.claim_request(
-            tenant_id, operation, key, digest, self._clock() + IDEMPOTENCY_LIFETIME
-        )
-        if earlier is None:
-            return None
-        if earlier.request_hash != digest or earlier.response is None:
-            raise ApiError(
-                409,
-                "IDEMPOTENCY_CONFLICT",
-                "This idempotency key was used with a different request.",
-            )
-        return earlier.response
-
-    @staticmethod
-    def _remember(
-        workspace: WorkspaceRepository,
-        tenant_id: UUID,
-        operation: str,
-        key: str,
-        response: dict[str, object],
-    ) -> None:
-        if not workspace.store_response(tenant_id, operation, key, response):
-            raise RuntimeError("idempotency key row was not updated")
 
     def list_accounts(
         self, principal: Principal, tenant_id: UUID, cursor: str | None, limit: int
@@ -115,7 +86,7 @@ class AccountService:
                 422, "ACCOUNT_NOT_ALLOWED", "Only the configured test account can be connected."
             )
         with self._authorized(principal, tenant_id, OWNER_ONLY) as (workspace, accounts):
-            earlier = self._replay(workspace, tenant_id, operation, key, digest)
+            earlier = claim(workspace, tenant_id, operation, key, digest, self._deadline())
             if earlier is not None:
                 return Account.model_validate(earlier)
             existing = accounts.find_account(self._mode, data.phone_number_id)
@@ -135,7 +106,7 @@ class AccountService:
             workspace.audit(
                 tenant_id, "account.connected", "whatsapp_account", account.id, {"mode": self._mode}
             )
-            self._remember(workspace, tenant_id, operation, key, account.model_dump(mode="json"))
+            remember(workspace, tenant_id, operation, key, account.model_dump(mode="json"))
             return account
 
     def validate_account(
@@ -144,7 +115,7 @@ class AccountService:
         operation = "validate_account"
         digest = request_hash({"account_id": str(account_id)})
         with self._authorized(principal, tenant_id, OWNER_ONLY) as (workspace, accounts):
-            earlier = self._replay(workspace, tenant_id, operation, key, digest)
+            earlier = claim(workspace, tenant_id, operation, key, digest, self._deadline())
             if earlier is not None:
                 return Ack.model_validate(earlier)
             row = accounts.get_account(account_id)
@@ -159,7 +130,7 @@ class AccountService:
             workspace.audit(
                 tenant_id, "account.validation_requested", "whatsapp_account", account_id, {}
             )
-            self._remember(workspace, tenant_id, operation, key, ack.model_dump(mode="json"))
+            remember(workspace, tenant_id, operation, key, ack.model_dump(mode="json"))
             return ack
 
     def disconnect_account(
@@ -168,7 +139,7 @@ class AccountService:
         operation = "disconnect_account"
         digest = request_hash({"account_id": str(account_id)})
         with self._authorized(principal, tenant_id, OWNER_ONLY) as (workspace, accounts):
-            earlier = self._replay(workspace, tenant_id, operation, key, digest)
+            earlier = claim(workspace, tenant_id, operation, key, digest, self._deadline())
             if earlier is not None:
                 return Ack.model_validate(earlier)
             row = accounts.disconnect_account(account_id)
@@ -176,5 +147,5 @@ class AccountService:
                 raise not_found()
             ack = Ack(id=account_id, status="DISCONNECTED")
             workspace.audit(tenant_id, "account.disconnected", "whatsapp_account", account_id, {})
-            self._remember(workspace, tenant_id, operation, key, ack.model_dump(mode="json"))
+            remember(workspace, tenant_id, operation, key, ack.model_dump(mode="json"))
             return ack
