@@ -355,7 +355,18 @@ Run 49756045445. `checks` passed, so ruff, mypy, the contract and the unit tests
 
 The downgrade now deletes queued work of those four kinds first. The features that produce it are removed by the same migration together with the tables it points at, so nothing that outlives 0003 is lost. FORCE row level security applies to the table owner as well, so that one delete lifts FORCE and restores it immediately; no policy is touched.
 
-Still NOT_RUN here: the integration suite itself and the mutation checks. CI runs both on the next push.
+### Third CI run of PR #17: PASS
+Run 49756903482, every job green on commit `eed393e`.
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract, generated types | `make check` | PASS |
+| Unit and component tests | `make test` | PASS, 97 backend (8 new, including the repetition-bound test) and 12 frontend |
+| Database, RLS, round trip 0002 to 0003 and back | `make test-integration` | PASS, 91 (11 new schema tests) |
+| Browser tests | `make e2e` | PASS, 4 of 4 |
+| Secret scan and dependency audit | `make scan` | PASS |
+
+Migration 0003 therefore applies, downgrades and upgrades again on a disposable PostgreSQL, and the new policies behave as the tests describe. Mutation checks are still NOT_RUN: they need someone to disable one guard at a time locally, which needs the macOS stack.
 
 ### Next approved task
 Run migration 0003 and its tests on the macOS stack, then PR 3 of the plan: the contact, group and consent endpoints. PR 3 needs D13 confirmed, because the opt-out words decide what an inbound stop records; PR 4 (import) additionally needs the file policy and private storage enabled.
