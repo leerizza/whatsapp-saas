@@ -3,7 +3,7 @@
 |---|---|---|
 | Documentation baseline v1.2 | Complete | Decisions D1–D10; OpenAPI validator PASS |
 | Sprint 0 Foundation | **COMPLETE** | All required checks pass on macOS and CI; PRs #1–#3 merged on the owner's instruction. Log below |
-| Sprint 1 Messaging core | **COMPLETE on merge of the close-out PR** | #4, #6, #7, #9, #10, #11 merged; `make send-test` and close-out in the last PR. UAT-021 BLOCKED (Meta account blocked, webhook not connected), recorded as the roadmap allows. Log below |
+| Sprint 1 Messaging core | **COMPLETE** | PRs #4, #6, #7, #9, #10, #11, #12 (close-out, `b5c59a0`) and #14 (validation fix, `808f8a4`) are merged into `main`. UAT-021 BLOCKED (Meta account blocked, webhook not connected), recorded as the roadmap allows. Log below |
 | Sprint 2–5 | NOT_STARTED | none |
 | Production / billing | NOT_AUTHORIZED | none |
 
@@ -197,7 +197,7 @@ Integrations page at `/integrations` (D15): account list with status in text, re
 | Scans | `make scan` | PASS |
 | Mutation check | Operators given owner actions | Role test FAILED; restored |
 
-### Close-out branch `feat/sprint-1-close-out` (open PR, not merged)
+### Close-out: merged as #12 (`b5c59a0`)
 `make send-test` (D12) and Sprint 1 close-out.
 
 `make send-test WORKSPACE=<id> TO=<+E.164>` refuses unless MESSAGING_MODE is META_TEST with complete settings, the recipient is allowlisted, the workspace has the configured test account CONNECTED, the recipient never opted out, and the person running it types `KIRIM <number>` at a terminal (no flag skips this). It records the contact, the approval as consent evidence (`OWNER_TEST_APPROVAL`), the message and a job; the outbox worker sends with the usual checks and the attempt committed first. **Not run against Meta.**
@@ -214,7 +214,7 @@ Integrations page at `/integrations` (D15): account list with status in text, re
 
 Also fixed: `make help` printed "Makefile" instead of command names, because `.env` is included as a makefile.
 
-### Branch `fix/validate-provider-health` (open PR on top of the close-out branch)
+### Validation fix: merged as #14 (`808f8a4`)
 Defect found by the first real send: validation showed CONNECTED because the number was readable, while Meta blocked sending. Validation now follows Meta's `health_status` (D17): BLOCKED gives RESTRICTED, anything unclear gives ERROR. `make send-test` shows the reason codes before asking for approval.
 
 | Check | Command | Result |
@@ -225,6 +225,19 @@ Defect found by the first real send: validation showed CONNECTED because the num
 | Browser tests | `make e2e` | NOT_RUN locally, the stack was in META_TEST; CI runs them in MOCK |
 | Mutation check | BLOCKED treated as CONNECTED | 2 tests FAILED; restored |
 | Live read-only validation | META_TEST adapter, one GET | RESTRICTED, `WABA 141006; BUSINESS 141010 131000` |
+
+### Merge status and open verification: 16 December 2026
+Audit of `main` from a Windows workstation that reaches the repository over a WSL share. No stack, no database and no browser here, so no suite was re-run; the Sprint 1 results above stand as recorded on macOS.
+
+| Item | State | Evidence |
+|---|---|---|
+| Close-out PR #12 | Merged | `b5c59a0`, merge of `feat/sprint-1-close-out` |
+| Validation fix PR #14 | Merged | `808f8a4`, merge of `fix/validate-provider-health` |
+| Working tree and branch | Clean, on `main` | `git status`, `git log` |
+| Contract document | PASS, parses as OpenAPI 3.1.0 v1.2.0 with 59 paths, 73 operations, 60 schemas; matches `STATIC_VALIDATION.txt` | PyYAML parse (structure only, not `openapi-spec-validator`) |
+| `make check`, `make test`, `make test-integration`, `make e2e`, `make scan` | NOT_RUN | Need the macOS Docker stack; this machine is not the development environment |
+| GitHub Actions on `main` after #14 | NOT_VERIFIED | No `gh` and no API access from this machine. The owner confirms the run before Sprint 2 starts |
+| Browser tests for the #14 change | Still NOT_RUN locally | Recorded above; they ran in META_TEST, so CI in MOCK is the only coverage, pending the check in the row above |
 
 ### Sprint 1 exit against the roadmap
 | Deliverable | State |
@@ -237,9 +250,14 @@ Defect found by the first real send: validation showed CONNECTED because the num
 | Single authorized test | One approved send accepted by Meta, not received; UAT-021 BLOCKED |
 
 ### Next approved task
-None. Sprint 2 (contacts and templates) needs the owner's approval of its plan. Before Sprint 2: confirm the opt-out words (D13).
+None. Sprint 2 (contacts and templates) needs the owner's approval of its plan. Three items must be settled before any Sprint 2 implementation starts:
+1. Confirm the opt-out words (D13), which the PRD and `HANDOVER.md` both leave provisional.
+2. Approve the Sprint 2 contract additions listed in `DECISIONS.md` ("Contract additions needed before later sprints"). OpenAPI is the REST contract, so these are a reviewed contract change, not an implementation detail.
+3. Approve the import file policy: private Supabase Storage is disabled in `supabase/config.toml`, and the 10 MiB cap and retention window are still recorded as not owner-approved.
 
 ### Changed files
+Merge-status branch `docs/sprint-1-merge-status`: `docs/PROGRESS.md`, `docs/DECISIONS.md`, `docs/HANDOVER.md`. Documentation only; no application code, schema or contract change.
+
 `backend/alembic/versions/0001_foundation.py`, `frontend/e2e/foundation.spec.ts`, `docs/PROGRESS.md`.
 
 Accounts and worker branch: `backend/app/api/deps.py`, `backend/app/api/routes/accounts.py`, `backend/app/db/session.py`, `backend/app/main.py`, `backend/app/repositories/accounts.py`, `backend/app/schemas/accounts.py`, `backend/app/services/accounts.py`, `backend/app/workers/`, `backend/tests/integration/conftest.py`, `backend/tests/integration/test_accounts_api.py`, `backend/tests/integration/test_outbox_worker.py`, `backend/tests/integration/test_role_matrix.py`, `backend/tests/unit/test_api.py`, `compose.yaml`, `docs/PROGRESS.md`.

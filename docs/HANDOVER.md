@@ -1,7 +1,7 @@
 # Handover: after Sprint 1
-15 December 2026. Repository `github.com/leerizza/whatsapp-saas`, branch `main`. Sprint 0 PRs #1–#3 and Sprint 1 PRs #4, #6, #7, #9, #10, #11 are merged; the Sprint 1 close-out PR adds `make send-test`.
+16 December 2026. Repository `github.com/leerizza/whatsapp-saas`, branch `main`. Sprint 0 PRs #1–#3 and Sprint 1 PRs #4, #6, #7, #9, #10, #11, #12 (close-out, `b5c59a0`) and #14 (validation fix, `808f8a4`) are all merged.
 
-**Status:** Sprint 0 COMPLETE. Sprint 1 COMPLETE when the close-out PR is merged, with UAT-021 BLOCKED as the roadmap allows. Sprint 2 is not approved. Details and evidence: `PROGRESS.md`.
+**Status:** Sprint 0 COMPLETE. Sprint 1 COMPLETE, with UAT-021 BLOCKED as the roadmap allows. Sprint 2 is not approved; its plan and the three items in section 8 need the owner first. Details and evidence: `PROGRESS.md`.
 
 ## 1. What exists
 - **Foundation (Sprint 0):** ES256 sign-in through Supabase, workspaces, members, invitations, settings, roles and forced RLS, audit, idempotency, health, CI.
@@ -59,3 +59,11 @@ These steps need the owner. Steps 1 and 2 were done locally and one approved sen
 
 ## 7. Resume
 Clone the repository, then run `make setup`, `make up`, and the checks in section 2. To continue, start `claude` in the folder with: "Read CLAUDE.md, docs/HANDOVER.md and docs/PROGRESS.md, then propose the Sprint 2 plan for approval."
+
+## 8. Before Sprint 2
+The Sprint 2 plan (contacts, consent, groups, import, templates) needs the owner's approval, and three items need settling before any of it is implemented.
+1. **D13:** confirm the inbound opt-out words. The PRD records them as provisional. Changing the list needs no schema change.
+2. **Contract additions:** `DECISIONS.md` lists what Sprint 2 needs and the contract does not have yet — read one contact, edit and delete groups, list their members, consent history and per-purpose consent, contact filters, list imports, an import "processing" state, and a revision check on contact edits. OpenAPI is the REST contract, so this is a reviewed contract change before implementation.
+3. **Import file policy:** `[storage]` is `enabled = false` in `supabase/config.toml`, so private file upload (FR-05, `import_jobs.object_key`) has no store yet. The 10 MiB cap and the retention window are still recorded as not owner-approved.
+
+Also confirm that GitHub Actions is green on `main` after #14: the browser tests for that change never ran locally, because the stack was in META_TEST.
