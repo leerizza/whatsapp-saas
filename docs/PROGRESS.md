@@ -237,8 +237,8 @@ Audit of `main` from a Windows workstation that reaches the repository over a WS
 | Working tree and branch | Clean, on `main` | `git status`, `git log` |
 | Contract document | PASS, parses as OpenAPI 3.1.0 v1.2.0 with 59 paths, 73 operations, 60 schemas; matches `STATIC_VALIDATION.txt` | PyYAML parse (structure only, not `openapi-spec-validator`) |
 | `make check`, `make test`, `make test-integration`, `make e2e`, `make scan` | NOT_RUN | Need the macOS Docker stack; this machine is not the development environment |
-| GitHub Actions on `main` after #14 | NOT_VERIFIED | No `gh` and no API access from this machine. The owner confirms the run before Sprint 2 starts |
-| Browser tests for the #14 change | Still NOT_RUN locally | Recorded above; they ran in META_TEST, so CI in MOCK is the only coverage, pending the check in the row above |
+| GitHub Actions on `main` after #14 | PASS | Confirmed later the same day once `gh` was available: run 49613521962 on `main`, success. Runs 49742882144 (#15) and 49754637444 (#16) are also green |
+| Browser tests for the #14 change | PASS in CI | They never ran locally, because the stack was in META_TEST; the green `integration` job on `main` runs them in MOCK |
 
 ### Sprint 1 exit against the roadmap
 | Deliverable | State |
@@ -338,7 +338,19 @@ Branch `feat/sprint-2-schema`, on top of the contract branch. Six tables, the me
 | `ruff format --check`, `ruff check`, `mypy`, `make test`, `make e2e`, `make scan` | NOT_RUN | The toolchain is not installed on this machine and the package index became unreachable mid-session. Formatting was kept to the house style by hand and the 100-character limit checked by script, but ruff and mypy have not seen these files |
 | Mutation checks | NOT_RUN | They need the integration suite |
 
-The owner runs on macOS: `make up`, then `make test-integration`, then `alembic downgrade 0002` and `alembic upgrade head` on the disposable database. Expect `make check` to be the first gate that can still fail, because ruff and mypy have not run.
+### First CI run of the schema branch, PR #17: FAILED, then fixed
+Run 49752973332. Both jobs failed, which is what the missing local toolchain predicted, and the integration job found a real defect.
+
+| Job | Result | Cause |
+|---|---|---|
+| `checks` | FAIL | `ruff format --check`: two files needed reformatting, and `ruff check` flagged S608 on the constraint-probe string |
+| `integration` | FAIL, 4 of 91 | `app.templates.name` used `CHECK (name ~ '^[a-z0-9_]{1,512}$')`. PostgreSQL caps a bounded repetition at 255 and rejects the expression when it compiles it, which happens on first use rather than when the constraint is created, so the migration applied and every insert of a template then failed with `invalid_regular_expression` (2201B) |
+
+Fixed on the same branch: the length is now `char_length(name) BETWEEN 1 AND 512` with the pattern `^[a-z0-9_]+$`; the two files are formatted with ruff 0.17.7, the version the project pins, installed in a scratch environment once the package index became reachable again; the probe string carries a narrow `# noqa: S608` with its reason. `ruff format --check` and `ruff check` now pass on all three files here.
+
+`tests/unit/test_migration_sql.py` gains `test_regular_expressions_stay_within_postgresql_limits`, so the next migration cannot reintroduce a bound above 255. The other 87 integration tests passed on the first run, which means migration 0003 applied, downgraded and upgraded cleanly against PostgreSQL and the new policies behaved; the four failures were all this one constraint.
+
+Still NOT_RUN here: `mypy`, the integration suite and the mutation checks. CI runs all of them on the next push.
 
 ### Next approved task
 Run migration 0003 and its tests on the macOS stack, then PR 3 of the plan: the contact, group and consent endpoints. PR 3 needs D13 confirmed, because the opt-out words decide what an inbound stop records; PR 4 (import) additionally needs the file policy and private storage enabled.

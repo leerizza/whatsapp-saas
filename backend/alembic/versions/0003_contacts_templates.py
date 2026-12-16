@@ -31,9 +31,7 @@ TABLES = (
 # Tables the import and template jobs write inside the tenant of the claimed job.
 WORKER_TABLES = ("templates", "template_versions", "import_jobs", "import_job_errors")
 
-TEMPLATE_STATUSES = (
-    "'DRAFT', 'PENDING', 'APPROVED', 'REJECTED', 'PAUSED', 'DISABLED', 'ARCHIVED'"
-)
+TEMPLATE_STATUSES = "'DRAFT', 'PENDING', 'APPROVED', 'REJECTED', 'PAUSED', 'DISABLED', 'ARCHIVED'"
 IMPORT_STATES = "'UPLOADED', 'PROCESSING', 'PREVIEWED', 'COMMITTED', 'FAILED'"
 OUTBOX_KINDS = (
     "'PROCESS_WEBHOOK', 'SEND_MESSAGE', 'VALIDATE_ACCOUNT',"
@@ -82,7 +80,7 @@ CREATE_TABLES = (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
         tenant_id uuid NOT NULL REFERENCES app.tenants (id),
         account_id uuid NOT NULL,
-        name text NOT NULL CHECK (name ~ '^[a-z0-9_]{1,512}$'),
+        name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 512 AND name ~ '^[a-z0-9_]+$'),
         language text NOT NULL CHECK (language ~ '^[a-z]{2,3}(_[A-Z]{2})?$'),
         category text NOT NULL CHECK (category IN ('UTILITY', 'MARKETING', 'AUTHENTICATION')),
         archived_at timestamptz,
@@ -105,7 +103,9 @@ CREATE_TABLES = (
         provider_template_id text CHECK (char_length(provider_template_id) <= 128),
         components jsonb NOT NULL CHECK (jsonb_typeof(components) = 'array'),
         status text NOT NULL DEFAULT 'DRAFT'
-            CHECK (status IN (""" + TEMPLATE_STATUSES + """)),
+            CHECK (status IN ("""
+    + TEMPLATE_STATUSES
+    + """)),
         provider_status_raw text CHECK (char_length(provider_status_raw) <= 128),
         synced_at timestamptz,
         created_at timestamptz NOT NULL DEFAULT now(),
@@ -127,7 +127,9 @@ CREATE_TABLES = (
         mapping jsonb NOT NULL DEFAULT '{}',
         worksheet text CHECK (char_length(worksheet) <= 128),
         state text NOT NULL DEFAULT 'UPLOADED'
-            CHECK (state IN (""" + IMPORT_STATES + """)),
+            CHECK (state IN ("""
+    + IMPORT_STATES
+    + """)),
         preview_version text CHECK (preview_version ~ '^[0-9a-f]{64}$'),
         counts jsonb NOT NULL DEFAULT '{}',
         created_by uuid NOT NULL REFERENCES app.profiles (user_id),
@@ -184,7 +186,7 @@ def _drop_check(probe: str) -> str:
         EXECUTE 'ALTER TABLE app.outbox_jobs DROP CONSTRAINT '
             || pg_catalog.quote_ident(v_name);
     END $$
-    """
+    """  # noqa: S608 - the probe is a literal from this module, never input
 
 
 # D19: an import job and a template submission are neither a message, a webhook event nor
@@ -249,16 +251,14 @@ API_ACCESS = (
     ),
     # Contacts and the ledgers 0002 created: members reach them from this sprint on.
     f"CREATE POLICY read_members ON app.contacts FOR SELECT TO app_api USING ({_READERS})",
-    f"CREATE POLICY insert_managers ON app.contacts FOR INSERT TO app_api"
-    f" WITH CHECK ({_MANAGERS})",
+    f"CREATE POLICY insert_managers ON app.contacts FOR INSERT TO app_api WITH CHECK ({_MANAGERS})",
     f"CREATE POLICY update_managers ON app.contacts FOR UPDATE TO app_api"
     f" USING ({_MANAGERS}) WITH CHECK ({_MANAGERS})",
     f"CREATE POLICY read_members ON app.contact_identities FOR SELECT TO app_api"
     f" USING ({_READERS})",
     # Operators read consent because a contact list shows its state; the history endpoint
     # itself stays owner and admin in the contract.
-    f"CREATE POLICY read_members ON app.contact_consents FOR SELECT TO app_api"
-    f" USING ({_READERS})",
+    f"CREATE POLICY read_members ON app.contact_consents FOR SELECT TO app_api USING ({_READERS})",
     f"CREATE POLICY insert_managers ON app.contact_consents FOR INSERT TO app_api"
     f" WITH CHECK ({_MANAGERS})",
     f"CREATE POLICY revoke_members ON app.contact_consents FOR INSERT TO app_api"
@@ -269,8 +269,7 @@ API_ACCESS = (
     f" WITH CHECK ({_READERS} AND reason = 'OPT_OUT')",
     # No SELECT on suppressions for members: a keyed hash is operational data, and the
     # worker checks it at dispatch. Nothing in the contract reads it back.
-    f"CREATE POLICY read_members ON app.contact_groups FOR SELECT TO app_api"
-    f" USING ({_READERS})",
+    f"CREATE POLICY read_members ON app.contact_groups FOR SELECT TO app_api USING ({_READERS})",
     f"CREATE POLICY write_managers ON app.contact_groups TO app_api"
     f" USING ({_MANAGERS}) WITH CHECK ({_MANAGERS})",
     f"CREATE POLICY read_members ON app.contact_group_members FOR SELECT TO app_api"
@@ -280,12 +279,10 @@ API_ACCESS = (
     f"CREATE POLICY read_members ON app.templates FOR SELECT TO app_api USING ({_READERS})",
     f"CREATE POLICY write_managers ON app.templates TO app_api"
     f" USING ({_MANAGERS}) WITH CHECK ({_MANAGERS})",
-    f"CREATE POLICY read_members ON app.template_versions FOR SELECT TO app_api"
-    f" USING ({_READERS})",
+    f"CREATE POLICY read_members ON app.template_versions FOR SELECT TO app_api USING ({_READERS})",
     f"CREATE POLICY write_managers ON app.template_versions TO app_api"
     f" USING ({_MANAGERS}) WITH CHECK ({_MANAGERS})",
-    f"CREATE POLICY read_managers ON app.import_jobs FOR SELECT TO app_api"
-    f" USING ({_MANAGERS})",
+    f"CREATE POLICY read_managers ON app.import_jobs FOR SELECT TO app_api USING ({_MANAGERS})",
     f"CREATE POLICY write_managers ON app.import_jobs TO app_api"
     f" USING ({_MANAGERS}) WITH CHECK ({_MANAGERS})",
     f"CREATE POLICY read_managers ON app.import_job_errors FOR SELECT TO app_api"

@@ -75,6 +75,15 @@ def test_functions_pin_search_path_and_exclude_public(upgrade_sql: str) -> None:
         assert re.search(rf"REVOKE ALL ON FUNCTION app\.{name}\(.*?\) FROM PUBLIC", upgrade_sql)
 
 
+def test_regular_expressions_stay_within_postgresql_limits(upgrade_sql: str) -> None:
+    """A repetition count above 255 is rejected when PostgreSQL compiles the expression,
+    which happens on first use and not when the migration creates the constraint."""
+    bounds = re.findall(r"\{(\d+)(?:,(\d+))?\}", upgrade_sql)
+    counts = [int(value) for pair in bounds for value in pair if value]
+    assert counts, "no bounded repetition found; the pattern or the SQL changed"
+    assert max(counts) <= 255
+
+
 def test_no_unsafe_statements(upgrade_sql: str) -> None:
     assert "BYPASSRLS" not in upgrade_sql
     assert "PASSWORD" not in upgrade_sql.upper()

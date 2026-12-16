@@ -92,8 +92,7 @@ def add_group(database: Database, actor: Principal, tenant_id: UUID, name: str) 
     with database.transaction(actor, tenant_id) as connection:
         created: UUID = scalar(
             connection,
-            "INSERT INTO app.contact_groups (tenant_id, name) VALUES (:tenant, :name)"
-            " RETURNING id",
+            "INSERT INTO app.contact_groups (tenant_id, name) VALUES (:tenant, :name) RETURNING id",
             tenant=tenant_id,
             name=name,
         )
@@ -192,9 +191,7 @@ def test_groups_stay_inside_their_tenant(database: Database, world: World) -> No
     assert sqlstate(error) == UNIQUE
 
 
-def test_group_writes_follow_roles(
-    database: Database, world: World, members: Members
-) -> None:
+def test_group_writes_follow_roles(database: Database, world: World, members: Members) -> None:
     group = add_group(database, world.ani, world.ani_tenant, "Pelanggan")
     with database.transaction(members.admin, world.ani_tenant) as connection:
         assert (
@@ -212,9 +209,12 @@ def test_group_writes_follow_roles(
             ).rowcount
             == 0
         )
-        assert connection.execute(
-            text("DELETE FROM app.contact_groups WHERE id = :id"), {"id": group}
-        ).rowcount == 0
+        assert (
+            connection.execute(
+                text("DELETE FROM app.contact_groups WHERE id = :id"), {"id": group}
+            ).rowcount
+            == 0
+        )
     with database.transaction(members.viewer, world.ani_tenant) as connection:
         assert count(connection, "contact_groups") == 0
         assert count(connection, "contacts") == 0
@@ -263,9 +263,9 @@ def test_deleting_a_group_keeps_the_contacts(database: Database, world: World) -
         connection.execute(text("DELETE FROM app.contact_groups WHERE id = :id"), {"id": group})
     with database.transaction(world.ani, world.ani_tenant) as connection:
         assert count(connection, "contact_group_members") == 0
-        assert scalar(
-            connection, "SELECT count(*) FROM app.contacts WHERE id = :id", id=contact
-        ) == 1
+        assert (
+            scalar(connection, "SELECT count(*) FROM app.contacts WHERE id = :id", id=contact) == 1
+        )
 
 
 def test_operator_records_an_opt_out_but_never_a_grant(
