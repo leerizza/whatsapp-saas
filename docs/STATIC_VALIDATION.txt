@@ -1,5 +1,6 @@
-Contract v1.2.0, checked 15 December 2026
+Contract v1.3.0, checked 16 December 2026
 OpenAPI 3.1 document (openapi-spec-validator 0.9.0): PASS
-Operations: 73
-Schemas: 60
-Runtime conformance of Sprint 0 routes: see docs/PROGRESS.md
+Operations: 79
+Schemas: 63
+Runtime conformance of Sprint 0 and Sprint 1 routes: see docs/PROGRESS.md
+Sprint 2 operations have no implementation yet; the contract is ahead of the API by design.

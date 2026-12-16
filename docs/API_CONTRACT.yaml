@@ -1,13 +1,14 @@
 openapi: 3.1.0
 info:
   title: WhatsApp Campaign & Automation Platform API
-  version: 1.2.0
+  version: 1.3.0
   description: Draft PoC/MVP contract. Production disabled; commercial billing/onboarding deferred. Workspace header
     is context only, never authorization. Error responses are normalized. Async 202 is acceptance of job, not delivery.
     Idempotency key reuse with different payload yields 409. JSON objects marked generic are extension points requiring
     domain validation and sprint-specific refinement before implementation. For /workspaces/{id} routes the X-Workspace-ID
     header must equal the path ID (400 otherwise); non-members receive 404 and members without the required role
-    receive 403.
+    receive 403. A read that carries an ETag names the revision it returned; an edit that requires If-Match answers
+    409 and changes nothing when that revision is no longer current.
 servers:
 - url: http://localhost:8000
   description: Local development only
@@ -1229,6 +1230,32 @@ paths:
         in: query
         schema:
           type: string
+      - name: tag
+        in: query
+        description: Contacts carrying this tag.
+        schema:
+          type: string
+      - name: group_id
+        in: query
+        description: Contacts in this group.
+        schema: *id001
+      - name: consent
+        in: query
+        description: Current consent state of the contact.
+        schema:
+          type: string
+          enum:
+          - UNKNOWN
+          - GRANTED
+          - REVOKED
+      - name: status
+        in: query
+        description: Defaults to ACTIVE; ARCHIVED lists archived contacts.
+        schema:
+          type: string
+          enum:
+          - ACTIVE
+          - ARCHIVED
       responses:
         '200':
           description: Success
@@ -1354,11 +1381,11 @@ paths:
             schema:
               $ref: '#/components/schemas/ContactInput'
   /api/v1/contacts/{id}:
-    patch:
-      operationId: update_contact
-      summary: Update contact
-      description: Tenant-scoped operation; authorization and validation required.
-      x-roles: OWNER,ADMIN
+    get:
+      operationId: get_contact
+      summary: Read contact
+      description: Returns the contact and the ETag that an edit must send back in If-Match.
+      x-roles: OWNER,ADMIN,OPERATOR
       parameters:
       - name: id
         in: path
@@ -1368,6 +1395,85 @@ paths:
       responses:
         '200':
           description: Success
+          headers:
+            ETag:
+              description: Opaque revision token of this contact; send it back in If-Match to edit it.
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Contact'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict or stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      operationId: update_contact
+      summary: Update contact
+      description: Requires the contact's ETag in If-Match; a stale revision answers 409 and changes nothing.
+      x-roles: OWNER,ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/Workspace'
+      - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200':
+          description: Success
+          headers:
+            ETag:
+              description: Opaque revision token of this contact; send it back in If-Match to edit it.
+              required: true
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -1595,6 +1701,84 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ConsentInput'
+    get:
+      operationId: list_consent
+      summary: List consent history
+      description: Append-only consent and opt-out events for this contact, newest first.
+      x-roles: OWNER,ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/Workspace'
+      - *id002
+      - *id003
+      - name: scope
+        in: query
+        description: Only events for this purpose.
+        schema:
+          type: string
+          enum:
+          - APPOINTMENT
+          - ORDER_UPDATE
+          - CUSTOMER_CARE
+          - CONSENTED_MARKETING
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsentPage'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict or stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/contacts/{id}/opt-out:
     post:
       operationId: revoke_consent
@@ -1804,7 +1988,214 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/GroupInput'
+  /api/v1/contact-groups/{id}:
+    patch:
+      operationId: update_group
+      summary: Update group
+      description: Renames or re-describes a group. Membership is replaced through its own operation.
+      x-roles: OWNER,ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/Workspace'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupInput'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Group'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict or stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: delete_group
+      summary: Delete group
+      description: Deletes the group and its membership rows. Contacts, consent and history are untouched.
+      x-roles: OWNER,ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/Workspace'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ack'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict or stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/contact-groups/{id}/members:
+    get:
+      operationId: list_group_members
+      summary: List group members
+      description: Contacts in this group, in the same shape as the contact list.
+      x-roles: OWNER,ADMIN,OPERATOR
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/Workspace'
+      - *id002
+      - *id003
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContactPage'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict or stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     put:
       operationId: replace_group_members
       summary: Replace group members
@@ -1879,6 +2270,81 @@ paths:
             schema:
               $ref: '#/components/schemas/GroupMembers'
   /api/v1/contacts/import:
+    get:
+      operationId: list_imports
+      summary: List imports
+      description: Import jobs for this workspace, newest first.
+      x-roles: OWNER,ADMIN
+      parameters:
+      - $ref: '#/components/parameters/Workspace'
+      - *id002
+      - *id003
+      - name: state
+        in: query
+        description: Only jobs in this state.
+        schema:
+          type: string
+          enum:
+          - UPLOADED
+          - PROCESSING
+          - PREVIEWED
+          - COMMITTED
+          - FAILED
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportPage'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict or stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     post:
       operationId: upload_contacts
       summary: Upload contacts
@@ -5124,6 +5590,15 @@ components:
         type: string
         minLength: 8
         maxLength: 128
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: The ETag of the resource being edited, from a read of it.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
   schemas:
     Error:
       type: object
@@ -5404,6 +5879,38 @@ components:
       - source
       - occurred_at
       additionalProperties: false
+    ConsentEvent:
+      type: object
+      properties:
+        id: *id001
+        action:
+          type: string
+          enum:
+          - GRANTED
+          - REVOKED
+        scope:
+          type: string
+          enum:
+          - APPOINTMENT
+          - ORDER_UPDATE
+          - CUSTOMER_CARE
+          - CONSENTED_MARKETING
+        source:
+          type: string
+        evidence_ref:
+          type:
+          - string
+          - 'null'
+        occurred_at: *id005
+        recorded_at: *id005
+      required:
+      - id
+      - action
+      - scope
+      - source
+      - occurred_at
+      - recorded_at
+      additionalProperties: false
     ImportUpload:
       type: object
       properties:
@@ -5435,8 +5942,10 @@ components:
         id: *id001
         state:
           type: string
+          description: PROCESSING while an accepted preview or commit job is still running.
           enum:
           - UPLOADED
+          - PROCESSING
           - PREVIEWED
           - COMMITTED
           - FAILED
@@ -5448,6 +5957,12 @@ components:
         errors:
           type: array
           items: *id008
+        created_at: *id005
+        committed_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
       required:
       - id
       - state
@@ -6084,6 +6599,36 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Contact'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+      required:
+      - items
+      - next_cursor
+      additionalProperties: false
+    ConsentPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsentEvent'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+      required:
+      - items
+      - next_cursor
+      additionalProperties: false
+    ImportPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportJob'
         next_cursor:
           type:
           - string
