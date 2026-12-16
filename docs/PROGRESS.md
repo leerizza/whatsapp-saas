@@ -4,7 +4,8 @@
 | Documentation baseline v1.2 | Complete | Decisions D1–D10; OpenAPI validator PASS |
 | Sprint 0 Foundation | **COMPLETE** | All required checks pass on macOS and CI; PRs #1–#3 merged on the owner's instruction. Log below |
 | Sprint 1 Messaging core | **COMPLETE** | PRs #4, #6, #7, #9, #10, #11, #12 (close-out, `b5c59a0`) and #14 (validation fix, `808f8a4`) are merged into `main`. UAT-021 BLOCKED (Meta account blocked, webhook not connected), recorded as the roadmap allows. Log below |
-| Sprint 2–5 | NOT_STARTED | none |
+| Sprint 2 Contacts/templates | **IN_PROGRESS** | Plan approved by the owner on 16 December 2026. Contract v1.3.0 (D18) is the first PR; no application code yet. Log below |
+| Sprint 3–5 | NOT_STARTED | none |
 | Production / billing | NOT_AUTHORIZED | none |
 
 ## Sprint 0 log: 15 December 2026
@@ -269,6 +270,48 @@ Close-out branch: `Makefile`, `backend/app/workers/send_test.py`, `backend/tests
 Provider health branch: `backend/app/integrations/whatsapp/meta_test.py`, `backend/app/workers/outbox.py`, `backend/app/workers/send_test.py`, `backend/tests/integration/test_send_test.py`, `backend/tests/unit/test_whatsapp_adapters.py`, `frontend/src/features/integrations/IntegrationsPage.tsx`, `docs/DECISIONS.md`, `docs/HANDOVER.md`, `docs/PROGRESS.md`.
 
 Integrations page branch: `frontend/src/features/integrations/IntegrationsPage.tsx`, `frontend/src/features/integrations/queries.ts`, `frontend/src/app/App.tsx`, `frontend/src/app/App.test.tsx`, `frontend/src/layouts/AppLayout.tsx`, `frontend/src/lib/api.ts`, `frontend/e2e/foundation.spec.ts`, `docs/PROGRESS.md`.
+
+## Sprint 2 log: 16 December 2026
+Environment: Windows 11 workstation reaching the repository over a WSL share. No Docker stack, no database and no browser, so only checks that need none of those were run. Branch `feat/sprint-2-contract`, on top of `docs/sprint-1-merge-status`.
+
+Owner approved the Sprint 2 plan on 16 December 2026, and approved shadcn/ui for the Sprint 2 pages (dialogs and data tables; it is installed in the frontend PR, not this one).
+
+### Contract v1.3.0 (this PR)
+Adds exactly the Sprint 2 additions that `DECISIONS.md` listed as missing, recorded as D18. Six new operations and three new schemas; no operation was removed or renamed, and no existing response was changed.
+
+| Addition | Operation or schema |
+|---|---|
+| Read one contact | `GET /api/v1/contacts/{id}` (`get_contact`), OWNER/ADMIN/OPERATOR; returns an `ETag` |
+| Revision check on contact edits | `PATCH /api/v1/contacts/{id}` now requires `If-Match`; stale revision answers 409 |
+| Edit and delete a group | `PATCH` and `DELETE /api/v1/contact-groups/{id}` (`update_group`, `delete_group`), OWNER/ADMIN |
+| Read group members | `GET /api/v1/contact-groups/{id}/members` (`list_group_members`), OWNER/ADMIN/OPERATOR |
+| Consent history, per purpose | `GET /api/v1/contacts/{id}/consent` (`list_consent`), OWNER/ADMIN, `scope` filter, new `ConsentEvent` and `ConsentPage` |
+| Contact filters | `list_contacts` gains `tag`, `group_id`, `consent`, `status` |
+| List imports | `GET /api/v1/contacts/import` (`list_imports`), OWNER/ADMIN, new `ImportPage` |
+| Import "processing" state | `ImportJob.state` gains `PROCESSING`, plus `created_at` and nullable `committed_at` for the list |
+
+### Executed
+| Check | Command | Result |
+|---|---|---|
+| OpenAPI 3.1 validation | `openapi-spec-validator 0.9.0`, the version CI pins, in a scratch virtual environment outside the repository | PASS |
+| Structure | Script over the parsed document | 60 paths, 79 operations, 63 schemas; no duplicate `operationId`; every `$ref` resolves; every operation except the two public webhook routes carries `x-roles` |
+| Generated frontend types | `openapi-typescript 7.13.0` | Regenerated `frontend/src/types/api.ts`. The same command on the previous contract reproduces the committed file byte for byte (271,903 bytes), so `npm run types:check` will match in CI |
+
+### Not executed
+| Check | Status | Reason |
+|---|---|---|
+| `make check`, `make test`, `make test-integration`, `make e2e`, `make scan` | NOT_RUN | Need the macOS Docker stack. `frontend/node_modules` is not installed on this machine either |
+| Contract conformance of the new operations | NOT_RUN | No implementation yet; this PR is the contract only |
+
+### Open before the next PRs
+- **D13** (opt-out words) is still unconfirmed. It blocks the import and consent work, not migration 0003.
+- **Import file policy** is still unapproved: `[storage]` is `enabled = false` in `supabase/config.toml`, and the 10 MiB cap and retention window are not owner-approved. SECURITY states 30 days for raw import files while `DECISIONS.md` records the retention targets as not approved; that conflict needs the owner's decision before the import PR.
+
+### Changed files
+`docs/API_CONTRACT.yaml`, `docs/STATIC_VALIDATION.txt`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `frontend/src/types/api.ts`.
+
+### Next approved task
+Migration 0003 (PR 2 of the plan): the Sprint 2 tables, the widened `outbox_jobs` kind and reference checks, the `import_job_id` column, the extended column grants on `app.contacts`, and the member RLS policies that `0002_messaging.py` deferred to Sprint 2. It must be implemented and tested on the macOS stack; nothing about it can be proven on this machine.
 
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.
