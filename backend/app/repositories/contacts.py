@@ -305,14 +305,25 @@ class SqlContactRepository:
         )
 
     def suppress(self, tenant_id: UUID, identifier_hash: str, occurred_at: datetime) -> None:
-        self._connection.execute(
-            text(
-                "INSERT INTO app.suppressions (tenant_id, identifier_hash, reason, occurred_at)"
-                " VALUES (:tenant_id, :hash, 'OPT_OUT', :occurred_at)"
-                " ON CONFLICT (tenant_id, identifier_hash) DO NOTHING"
-            ),
-            {"tenant_id": tenant_id, "hash": identifier_hash, "occurred_at": occurred_at},
-        )
+        """Records an opt-out once. A repeat keeps the first one, which is the earlier date.
+
+        ON CONFLICT would need a read policy on the table, and members have none: a
+        suppression is a keyed hash that only the worker checks, at dispatch time. The
+        duplicate is caught instead, inside a savepoint so the request can go on.
+        """
+        try:
+            with self._connection.begin_nested():
+                self._connection.execute(
+                    text(
+                        "INSERT INTO app.suppressions"
+                        " (tenant_id, identifier_hash, reason, occurred_at)"
+                        " VALUES (:tenant_id, :hash, 'OPT_OUT', :occurred_at)"
+                    ),
+                    {"tenant_id": tenant_id, "hash": identifier_hash, "occurred_at": occurred_at},
+                )
+        except IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", None) != UNIQUE_VIOLATION:
+                raise
 
     # Groups -------------------------------------------------------------------
 

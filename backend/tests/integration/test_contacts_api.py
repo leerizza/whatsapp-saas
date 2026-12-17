@@ -233,6 +233,18 @@ def test_consent_grant_opt_out_and_history(
     ).fetchall()
     assert stored == [(identifier_hash(SUPPRESSION_KEY, "PHONE", number), "OPT_OUT")]
 
+    # Opting out again keeps the first suppression and still answers.
+    repeated = api.call(
+        "revoke_consent",
+        "owner",
+        workspace=workspace,
+        path={"id": created["id"]},
+        json=opt_out_input(),
+        key=f"k-{uuid4()}",
+    )
+    assert repeated.status_code == 201
+    assert len(rows(admin, "suppressions", workspace)) == 1
+
     # UAT-035: a grant dated before the opt-out does not bring consent back.
     older = api.call(
         "grant_consent",
