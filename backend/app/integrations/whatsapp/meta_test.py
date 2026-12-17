@@ -16,10 +16,16 @@ from app.integrations.whatsapp.base import (
     Accepted,
     Account,
     AccountCheck,
+    ProviderTemplate,
     Rejected,
     SendResult,
+    SubmitResult,
+    TemplateDraft,
     TemplateMessage,
+    TemplateRefused,
+    TemplateSubmitted,
     Unknown,
+    normalize_template_status,
     refuse_unless_sendable,
 )
 
@@ -127,6 +133,55 @@ class MetaTestAdapter:
             return Unknown(reason="no answer after the request was sent")
         return _classify(response)
 
+    def submit_template(self, account: Account, draft: TemplateDraft) -> SubmitResult:
+        """Creates the template on the test WABA. Approval is Meta's to give, later.
+
+        Unverified against the live API: the test WABA is blocked, so UAT-021 covers this
+        path only in MOCK (D20).
+        """
+        if not self._is_test_account(account):
+            return TemplateRefused(
+                reason="not the configured test account", retryable=False, code="TEST"
+            )
+        body: dict[str, Any] = {
+            "name": draft.name,
+            "language": draft.language,
+            "category": draft.category,
+            "components": draft.components,
+        }
+        try:
+            response = self._http.post(
+                self._url(f"{self._config.waba_id}/message_templates"),
+                headers=self._headers(),
+                json=body,
+                timeout=TIMEOUT,
+                follow_redirects=False,
+            )
+        except httpx.HTTPError:
+            # A template may exist at the provider after a failed read, so this is not
+            # retried automatically; a sync reconciles it.
+            return TemplateRefused(reason="provider unreachable", retryable=False, code="CONNECT")
+        return _classify_submission(response)
+
+    def list_templates(self, account: Account) -> list[ProviderTemplate]:
+        """Reads the templates of the test WABA. A response that cannot be read is empty,
+        so a sync never invents or removes anything."""
+        if not self._is_test_account(account):
+            return []
+        try:
+            response = self._http.get(
+                self._url(f"{self._config.waba_id}/message_templates"),
+                params={"fields": "id,name,language,category,status,components", "limit": "100"},
+                headers=self._headers(),
+                timeout=TIMEOUT,
+                follow_redirects=False,
+            )
+        except httpx.HTTPError:
+            return []
+        if response.status_code != 200:
+            return []
+        return _provider_templates(response)
+
 
 def _health(response: httpx.Response) -> AccountCheck:
     """Meta's overall verdict on sending (D17). A readable number is not enough: its WABA or
@@ -188,3 +243,67 @@ def _classify(response: httpx.Response) -> SendResult:
         # Error codes are not mapped to retries until verified against the official docs.
         return Rejected(reason=f"provider refused ({status})", retryable=False, code=code)
     return Unknown(reason=f"provider answered {status}")
+
+
+def _classify_submission(response: httpx.Response) -> SubmitResult:
+    """Only a response carrying a template ID counts as taken."""
+    try:
+        data: Any = response.json()
+    except ValueError:
+        data = None
+    if response.status_code in (200, 201) and isinstance(data, dict):
+        provider_id = data.get("id")
+        if isinstance(provider_id, str) and provider_id:
+            raw = data.get("status")
+            raw_status = raw if isinstance(raw, str) else "PENDING"
+            return TemplateSubmitted(
+                provider_template_id=provider_id,
+                status=normalize_template_status(raw_status),
+                provider_status_raw=raw_status[:128],
+            )
+        return TemplateRefused(
+            reason="success response without a template ID", retryable=False, code=None
+        )
+    code = None
+    if isinstance(data, dict) and isinstance(data.get("error"), dict):
+        value = data["error"].get("code")
+        code = str(value) if value is not None else None
+    if response.status_code == 429:
+        return TemplateRefused(reason="rate limited", retryable=True, code=code or "429")
+    return TemplateRefused(
+        reason=f"provider refused ({response.status_code})", retryable=False, code=code
+    )
+
+
+def _provider_templates(response: httpx.Response) -> list[ProviderTemplate]:
+    try:
+        data: Any = response.json()
+    except ValueError:
+        return []
+    entries = data.get("data") if isinstance(data, dict) else None
+    found: list[ProviderTemplate] = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        provider_id, name = entry.get("id"), entry.get("name")
+        language, raw_status = entry.get("language"), entry.get("status")
+        category = entry.get("category")
+        if not (isinstance(provider_id, str) and isinstance(name, str)):
+            continue
+        if not (isinstance(language, str) and isinstance(raw_status, str)):
+            continue
+        components = entry.get("components")
+        found.append(
+            ProviderTemplate(
+                provider_template_id=provider_id,
+                name=name,
+                language=language,
+                category=category if isinstance(category, str) else "UTILITY",
+                status=normalize_template_status(raw_status),
+                provider_status_raw=raw_status[:128],
+                components=[item for item in components if isinstance(item, dict)]
+                if isinstance(components, list)
+                else [],
+            )
+        )
+    return found

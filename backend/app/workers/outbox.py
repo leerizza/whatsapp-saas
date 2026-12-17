@@ -10,6 +10,7 @@ Rules this module keeps (TDD 6, D8):
   worker whose lease expired cannot overwrite the work of the worker that took over.
 """
 
+import json
 import logging
 import random
 import signal
@@ -31,9 +32,12 @@ from app.integrations.whatsapp.base import (
     Accepted,
     Account,
     MessagingAdapter,
+    ProviderTemplate,
     Recipient,
     Rejected,
+    TemplateDraft,
     TemplateMessage,
+    TemplateSubmitted,
     Unknown,
 )
 from app.workers.inbound import StatusNotMatched, WebhookProcessor
@@ -60,6 +64,67 @@ class Retry(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+def _record_provider_template(
+    connection: Connection, tenant_id: UUID, account_id: UUID, found: ProviderTemplate
+) -> None:
+    """Matches the provider's template to ours by name and language, and its version by the
+    provider's own ID, so a repeated sync updates rather than piles up versions."""
+    template = _row(
+        connection,
+        "SELECT id FROM app.templates WHERE account_id = :account AND name = :name"
+        " AND language = :language",
+        account=account_id,
+        name=found.name,
+        language=found.language,
+    )
+    if template is None:
+        template = _row(
+            connection,
+            "INSERT INTO app.templates (tenant_id, account_id, name, language, category)"
+            " VALUES (:tenant, :account, :name, :language, :category) RETURNING id",
+            tenant=tenant_id,
+            account=account_id,
+            name=found.name,
+            language=found.language,
+            category=found.category,
+        )
+        if template is None:
+            raise RuntimeError("INSERT ... RETURNING produced no row")
+    version = _row(
+        connection,
+        "SELECT id FROM app.template_versions WHERE template_id = :template"
+        " AND provider_template_id = :provider",
+        template=template["id"],
+        provider=found.provider_template_id,
+    )
+    if version is not None:
+        connection.execute(
+            text(
+                "UPDATE app.template_versions SET status = :status, provider_status_raw = :raw,"
+                " synced_at = now(), updated_at = now() WHERE id = :id"
+            ),
+            {"status": found.status, "raw": found.provider_status_raw, "id": version["id"]},
+        )
+        return
+    connection.execute(
+        text(
+            "INSERT INTO app.template_versions (tenant_id, template_id, version, components,"
+            " status, provider_template_id, provider_status_raw, synced_at)"
+            " SELECT :tenant, :template, coalesce(max(version), 0) + 1,"
+            " CAST(:components AS jsonb), :status, :provider, :raw, now()"
+            " FROM app.template_versions WHERE template_id = :template"
+        ),
+        {
+            "tenant": tenant_id,
+            "template": template["id"],
+            "components": json.dumps(found.components),
+            "status": found.status,
+            "provider": found.provider_template_id,
+            "raw": found.provider_status_raw,
+        },
+    )
 
 
 def backoff(attempts: int, jitter: Callable[[float], float]) -> float:
@@ -91,6 +156,8 @@ class OutboxWorker:
             "VALIDATE_ACCOUNT": self._validate_account,
             "SEND_MESSAGE": self._send_message,
             "PROCESS_WEBHOOK": self._process_webhook,
+            "SUBMIT_TEMPLATE": self._submit_template,
+            "SYNC_TEMPLATES": self._sync_templates,
         }
 
     # Claiming and finishing ---------------------------------------------------------
@@ -184,6 +251,94 @@ class OutboxWorker:
             )
             # The reason explains a restriction to the operator, e.g. in `make send-test`.
             self._finish(connection, job, "DONE", check.reason and check.reason[:256])
+
+    # Templates ----------------------------------------------------------------------
+
+    def _submit_template(self, job: Job) -> None:
+        """Sends one draft version to the provider. Only its answer moves the version on."""
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            row = _row(
+                connection,
+                "SELECT v.id AS version_id, v.status, v.components, t.name, t.language,"
+                " t.category, t.archived_at, a.waba_id, a.phone_number_id,"
+                " a.status AS account_status"
+                " FROM app.outbox_jobs j"
+                " JOIN app.template_versions v"
+                " ON v.tenant_id = j.tenant_id AND v.id = j.template_version_id"
+                " JOIN app.templates t ON t.tenant_id = v.tenant_id AND t.id = v.template_id"
+                " JOIN app.whatsapp_accounts a"
+                " ON a.tenant_id = t.tenant_id AND a.id = t.account_id"
+                " WHERE j.id = :id",
+                id=job.id,
+            )
+            if row is None or row["status"] != "DRAFT" or row["archived_at"] is not None:
+                # Already submitted, archived or gone: there is nothing left to send.
+                self._finish(connection, job, "DONE", None if row is None else "not a draft")
+                return
+            if row["account_status"] != "CONNECTED":
+                self._finish(connection, job, "DONE", "ACCOUNT_" + row["account_status"])
+                return
+        account = Account(row["waba_id"], row["phone_number_id"], row["account_status"])
+        draft = TemplateDraft(
+            name=row["name"],
+            language=row["language"],
+            category=row["category"],
+            components=list(row["components"]),
+        )
+        result = self._adapter.submit_template(account, draft)
+        if not isinstance(result, TemplateSubmitted) and result.retryable:
+            raise Retry(result.reason)
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            if isinstance(result, TemplateSubmitted):
+                connection.execute(
+                    text(
+                        "UPDATE app.template_versions SET provider_template_id = :provider,"
+                        " status = :status, provider_status_raw = :raw, synced_at = now(),"
+                        " updated_at = now() WHERE id = :id AND status = 'DRAFT'"
+                    ),
+                    {
+                        "provider": result.provider_template_id,
+                        "status": result.status,
+                        "raw": result.provider_status_raw,
+                        "id": row["version_id"],
+                    },
+                )
+                self._finish(connection, job, "DONE")
+                return
+            # A refusal is the provider's verdict on this wording, so it is recorded.
+            raw = (result.code or "REFUSED") + ": " + result.reason
+            connection.execute(
+                text(
+                    "UPDATE app.template_versions SET status = 'REJECTED',"
+                    " provider_status_raw = :raw, synced_at = now(), updated_at = now()"
+                    " WHERE id = :id AND status = 'DRAFT'"
+                ),
+                {"raw": raw[:128], "id": row["version_id"]},
+            )
+            self._finish(connection, job, "DONE", result.reason[:256])
+
+    def _sync_templates(self, job: Job) -> None:
+        """Records the provider's view of every template on the account. Nothing is
+        deleted: one the provider no longer lists keeps its last known state."""
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            row = _row(
+                connection,
+                "SELECT a.id, a.waba_id, a.phone_number_id, a.status FROM app.outbox_jobs j"
+                " JOIN app.whatsapp_accounts a"
+                " ON a.tenant_id = j.tenant_id AND a.id = j.account_id"
+                " WHERE j.id = :id",
+                id=job.id,
+            )
+            if row is None or row["status"] == "DISCONNECTED":
+                self._finish(connection, job, "DONE")
+                return
+        found = self._adapter.list_templates(
+            Account(row["waba_id"], row["phone_number_id"], row["status"])
+        )
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            for template in found:
+                _record_provider_template(connection, job.tenant_id, row["id"], template)
+            self._finish(connection, job, "DONE", str(len(found)) + " templates read")
 
     # Sending ------------------------------------------------------------------------
 
