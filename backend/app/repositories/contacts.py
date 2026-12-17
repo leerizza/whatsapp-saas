@@ -5,6 +5,7 @@ migrations 0002 and 0003 limit it to the selected workspace and the caller's rol
 column lists are constants; only values are bound.
 """
 
+import json
 from collections.abc import Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime
@@ -38,7 +39,7 @@ _GROUP = "id, name, description, created_at"
 _CONSENT_EVENT = (
     "id, action, scope, source, evidence_ref, occurred_at, created_at AS recorded_at, created_at"
 )
-# Columns a caller may change, and the value each one is bound to.
+# Columns a caller may change, and the column each field is written to.
 _EDITABLE = {
     "full_name": "full_name",
     "phone_number": "phone_e164",
@@ -48,6 +49,18 @@ _EDITABLE = {
     "custom_attributes": "custom_attributes",
     "tags": "tags",
 }
+# psycopg has no adapter for a Python dict, so a JSONB value travels as text and is cast.
+_AS_JSON = frozenset({"custom_attributes"})
+
+
+def _placeholder(field: str) -> str:
+    return f"CAST(:{field} AS jsonb)" if field in _AS_JSON else f":{field}"
+
+
+def _bound(values: dict[str, Any]) -> dict[str, Any]:
+    return {
+        field: json.dumps(value) if field in _AS_JSON else value for field, value in values.items()
+    }
 
 
 class DuplicateContact(Exception):
@@ -179,8 +192,8 @@ class SqlContactRepository:
         )
 
     def create_contact(self, tenant_id: UUID, values: dict[str, Any]) -> Row:
-        columns = ["tenant_id", *(_EDITABLE[name] for name in values)]
-        binds = [":tenant_id", *(f":{name}" for name in values)]
+        columns = ["tenant_id", *(_EDITABLE[field] for field in values)]
+        binds = [":tenant_id", *(_placeholder(field) for field in values)]
         # A savepoint keeps the request's transaction usable after a unique violation.
         try:
             with self._connection.begin_nested():
@@ -188,7 +201,7 @@ class SqlContactRepository:
                     f"INSERT INTO app.contacts ({', '.join(columns)})"  # noqa: S608 - fixed names
                     f" VALUES ({', '.join(binds)}) RETURNING id",
                     tenant_id=tenant_id,
-                    **values,
+                    **_bound(values),
                 )
         except IntegrityError as exc:
             if getattr(exc.orig, "sqlstate", None) == UNIQUE_VIOLATION:
@@ -205,7 +218,7 @@ class SqlContactRepository:
         self, contact_id: UUID, changes: dict[str, Any], expected: datetime
     ) -> Row | None:
         """Writes only when the row still carries the revision the caller read."""
-        assignments = [f"{_EDITABLE[name]} = :{name}" for name in changes]
+        assignments = [f"{_EDITABLE[field]} = {_placeholder(field)}" for field in changes]
         if "status" in changes:
             assignments.append(
                 "archived_at = CASE WHEN :status = 'ARCHIVED' THEN now() ELSE NULL END"
@@ -217,7 +230,7 @@ class SqlContactRepository:
                         f"UPDATE app.contacts SET {', '.join(assignments)}, updated_at = now()"  # noqa: S608
                         " WHERE id = :id AND updated_at = :expected"
                     ),
-                    {**changes, "id": contact_id, "expected": expected},
+                    {**_bound(changes), "id": contact_id, "expected": expected},
                 ).rowcount
         except IntegrityError as exc:
             if getattr(exc.orig, "sqlstate", None) == UNIQUE_VIOLATION:

@@ -1391,7 +1391,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
-            description?: string;
+            description?: string | null;
         };
         GroupMembers: {
             contact_ids: string[];
