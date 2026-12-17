@@ -260,7 +260,13 @@ def test_consent_grant_opt_out_and_history(
     history = api.call(
         "list_consent", "owner", workspace=workspace, path={"id": created["id"]}
     ).json()
-    assert [item["action"] for item in history["items"]] == ["GRANTED", "REVOKED", "GRANTED"]
+    # Newest first: the back-dated grant, the repeated opt-out, the first one, the grant.
+    assert [item["action"] for item in history["items"]] == [
+        "GRANTED",
+        "REVOKED",
+        "REVOKED",
+        "GRANTED",
+    ]
     assert {item["scope"] for item in history["items"]} == {"ALL", "APPOINTMENT"}
 
     # The revocation is stored as ALL and belongs to every purpose's history.
