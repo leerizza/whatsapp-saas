@@ -103,8 +103,8 @@ All tenant tables have `id UUID PK`, `tenant_id UUID NOT NULL FK tenants(id)`, `
 | `import_jobs` | tenant | object_key, file_sha256, mapping JSONB, worksheet, state UPLOADED/PROCESSING/PREVIEWED/COMMITTED/FAILED, preview_version, counts JSONB, created_by, committed_at; UNIQUE(tenant_id,object_key) | created_by → profiles |
 | `import_job_errors` | tenant | job_id, row_number, field, error_code, safe_detail | job_id → import_jobs |
 | `reconciliation_jobs` | tenant | import_job_id, matching_key, state, preview_version, changes JSONB, committed_at | import_job_id → import_jobs |
-| `templates` | tenant | account_id, name, language, category, archived_at; UNIQUE(tenant_id,account_id,name,language) | account_id → whatsapp_accounts |
-| `template_versions` | tenant | template_id, version int, provider_template_id nullable, components JSONB, status, provider_status_raw, synced_at; UNIQUE(tenant_id,template_id,version) | template_id → templates |
+| `templates` | tenant | account_id, name, language, archived_at; UNIQUE(tenant_id,account_id,name,language) | account_id → whatsapp_accounts |
+| `template_versions` | tenant | template_id, version int, provider_template_id nullable (shared by versions that edit the same provider template; only the newest of them is not ARCHIVED), components JSONB, category, status, submission nullable QUEUED/SENDING/UNKNOWN (only on a DRAFT), provider_status_raw, synced_at; UNIQUE(tenant_id,template_id,version) | template_id → templates |
 | `campaigns` | tenant | account_id, template_version_id, name, purpose, status, revision, audience_filter JSONB, variable_mapping JSONB, schedule_at, preview_hash, currency, budget_minor bigint, approved_by nullable, approved_at nullable | account_id → whatsapp_accounts, template_version_id → template_versions |
 | `campaign_groups` | tenant | campaign_id, group_id; UNIQUE(tenant_id,campaign_id,group_id) | campaign_id → campaigns, group_id → contact_groups |
 | `campaign_quotes` | tenant | campaign_id, revision, currency, estimated_minor nullable, rate_version, recipient_count, expires_at, is_mock | campaign_id → campaigns |

@@ -3,9 +3,11 @@
 - Owner and admin manage templates; an operator reads them, because running an approved
   campaign needs to see which template is approved. Viewers reach none of it.
 - The account, name and language identify a template at the provider, so an edit must
-  repeat them unchanged. The category may change.
-- A version that the provider has seen is never edited. Changing the wording of a submitted
-  version creates the next version as a draft; a draft is rewritten in place.
+  repeat them unchanged.
+- A version that the provider has seen is never edited. Changing its wording or category
+  creates the next version as a draft; a draft is rewritten in place.
+- While a draft is being submitted, or the outcome of that is unknown, it cannot change or
+  be submitted again. A sync settles an unknown outcome.
 - Submitting and syncing are queued for the outbox worker, so no provider call happens
   inside a request. Only the worker's answer moves a version out of DRAFT.
 - Archiving hides the template from the list and from new campaigns. Nothing is deleted,
@@ -57,6 +59,14 @@ def _template(row: Row) -> Template:
     )
 
 
+def _outcome_unknown() -> ApiError:
+    return ApiError(
+        409,
+        "SUBMISSION_UNKNOWN",
+        "The provider did not confirm the last submission. Sync the templates first.",
+    )
+
+
 def _exists() -> ApiError:
     return ApiError(
         409, "TEMPLATE_EXISTS", "This account already has a template with that name and language."
@@ -90,6 +100,13 @@ class TemplateService:
     @staticmethod
     def _readable(templates: TemplateRepository, template_id: UUID) -> Row:
         row = templates.get_template(template_id)
+        if row is None:
+            raise not_found()
+        return row
+
+    @staticmethod
+    def _locked(templates: TemplateRepository, template_id: UUID) -> Row:
+        row = templates.lock_template(template_id)
         if row is None:
             raise not_found()
         return row
@@ -142,7 +159,7 @@ class TemplateService:
         self, principal: Principal, tenant_id: UUID, template_id: UUID, data: TemplateInput
     ) -> Template:
         with self._authorized(principal, tenant_id, MANAGERS) as (workspace, templates):
-            current = self._readable(templates, template_id)
+            current = self._locked(templates, template_id)
             if current["archived_at"] is not None:
                 raise ApiError(409, "TEMPLATE_ARCHIVED", "An archived template cannot be changed.")
             identity = (current["account_id"], current["name"], current["language"])
@@ -153,15 +170,19 @@ class TemplateService:
                     "The account, name and language identify this template and cannot change."
                     " Create a new template instead.",
                 )
-            templates.set_category(template_id, data.category)
-            changed = list(current["components"]) != data.components
-            if changed and current["status"] == "DRAFT":
-                templates.replace_draft(current["version_id"], data.components)
-            elif changed:
-                # The provider has seen this wording, so the change becomes a new draft.
-                templates.add_version(
-                    tenant_id, template_id, current["version"] + 1, data.components
+            if current["submission"] == "UNKNOWN":
+                raise _outcome_unknown()
+            if current["submission"] is not None:
+                raise ApiError(
+                    409, "SUBMISSION_IN_PROGRESS", "This version is being submitted. Try again."
                 )
+            reworded = list(current["components"]) != data.components
+            changed = reworded or current["category"] != data.category
+            if changed and current["status"] == "DRAFT":
+                templates.replace_draft(current["version_id"], data.category, data.components)
+            elif changed:
+                # The provider has seen this version, so the change becomes a new draft.
+                templates.add_version(tenant_id, template_id, data.category, data.components)
             row = self._readable(templates, template_id)
             template = _template(row)
             workspace.audit(
@@ -169,7 +190,7 @@ class TemplateService:
                 "template.updated",
                 "template",
                 template_id,
-                {"version": template.version, "wording_changed": changed},
+                {"version": template.version, "wording_changed": reworded},
             )
             return template
 
@@ -182,7 +203,7 @@ class TemplateService:
             earlier = claim(workspace, tenant_id, operation, key, digest, self._deadline())
             if earlier is not None:
                 return Ack.model_validate(earlier)
-            row = self._readable(templates, template_id)
+            row = self._locked(templates, template_id)
             if row["archived_at"] is not None:
                 raise ApiError(
                     409, "TEMPLATE_ARCHIVED", "An archived template cannot be submitted."
@@ -194,6 +215,21 @@ class TemplateService:
                     "This version is already with the provider. Change the wording first,"
                     " which creates a new draft.",
                 )
+            if row["submission"] == "UNKNOWN":
+                raise _outcome_unknown()
+            version_id = UUID(str(row["version_id"]))
+            if row["submission"] is not None:
+                # Already on its way: the same job, whatever the idempotency key.
+                ack = Ack(id=templates.submit_job(version_id), status="QUEUED")
+                remember(workspace, tenant_id, operation, key, ack.model_dump(mode="json"))
+                return ack
+            if templates.live_status(template_id) in ("PENDING", "DISABLED"):
+                raise ApiError(
+                    409,
+                    "PROVIDER_VERSION_LOCKED",
+                    "The provider does not accept changes to this template while it is under"
+                    " review or disabled. Sync the templates to see its current status.",
+                )
             account = templates.account_is_usable(row["account_id"])
             if account is None or account["status"] != "CONNECTED":
                 raise ApiError(
@@ -201,8 +237,7 @@ class TemplateService:
                     "ACCOUNT_NOT_CONNECTED",
                     "Connect and validate the WhatsApp account before submitting a template.",
                 )
-            version_id = UUID(str(row["version_id"]))
-            job = templates.enqueue_submit(tenant_id, version_id, f"submit:{version_id}")
+            job = templates.enqueue_submit(tenant_id, version_id, f"submit:{version_id}:{key}")
             ack = Ack(id=job, status="QUEUED")
             workspace.audit(
                 tenant_id,
@@ -223,7 +258,7 @@ class TemplateService:
             earlier = claim(workspace, tenant_id, operation, key, digest, self._deadline())
             if earlier is not None:
                 return Ack.model_validate(earlier)
-            self._readable(templates, template_id)
+            self._locked(templates, template_id)
             # Archiving again changes nothing and answers the same way.
             templates.archive_template(template_id)
             ack = Ack(id=template_id, status="ARCHIVED")

@@ -31,6 +31,7 @@ SPRINT_2_TABLES = (
     "import_job_errors",
 )
 # 0004 changes grants and one check on a table 0003 created; it creates no table.
+# 0005 adds and moves columns on those tables; it creates none either.
 TRIGGER_FUNCTIONS = {"keep_last_owner", "reject_future_consent"}
 
 

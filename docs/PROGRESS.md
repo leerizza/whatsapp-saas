@@ -312,7 +312,7 @@ Contract branch: `docs/API_CONTRACT.yaml`, `docs/STATIC_VALIDATION.txt`, `docs/D
 
 Contacts branch (PR #18): `backend/app/api/deps.py`, `backend/app/api/routes/contacts.py`, `backend/app/api/routes/groups.py`, `backend/app/core/consent.py`, `backend/app/main.py`, `backend/app/repositories/contacts.py`, `backend/app/schemas/contacts.py`, `backend/app/services/accounts.py`, `backend/app/services/contacts.py`, `backend/app/services/idempotency.py`, `backend/tests/integration/conftest.py`, `backend/tests/integration/test_contacts_api.py`, `backend/tests/unit/test_api.py`, `docs/API_CONTRACT.yaml`, `docs/STATIC_VALIDATION.txt`, `docs/PROGRESS.md`, `frontend/src/types/api.ts`.
 
-Templates branch (PR #19): `backend/alembic/versions/0004_template_writes.py`, `backend/app/api/deps.py`, `backend/app/api/routes/templates.py`, `backend/app/integrations/whatsapp/{base,mock,meta_test}.py`, `backend/app/main.py`, `backend/app/repositories/templates.py`, `backend/app/schemas/templates.py`, `backend/app/services/templates.py`, `backend/app/workers/outbox.py`, `backend/tests/integration/test_contacts_schema.py`, `backend/tests/integration/test_templates_api.py`, `backend/tests/unit/test_api.py`, `backend/tests/unit/test_migration_sql.py`, `backend/tests/unit/test_whatsapp_adapters.py`, `docs/DECISIONS.md`, `docs/PROGRESS.md`.
+Templates branch (PR #19): `backend/alembic/versions/0004_template_writes.py`, `backend/alembic/versions/0005_template_submissions.py`, `backend/app/workers/templates.py`, `docs/ERD.md`, `backend/app/api/deps.py`, `backend/app/api/routes/templates.py`, `backend/app/integrations/whatsapp/{base,mock,meta_test}.py`, `backend/app/main.py`, `backend/app/repositories/templates.py`, `backend/app/schemas/templates.py`, `backend/app/services/templates.py`, `backend/app/workers/outbox.py`, `backend/tests/integration/test_contacts_schema.py`, `backend/tests/integration/test_templates_api.py`, `backend/tests/unit/test_api.py`, `backend/tests/unit/test_migration_sql.py`, `backend/tests/unit/test_whatsapp_adapters.py`, `docs/DECISIONS.md`, `docs/PROGRESS.md`.
 
 Schema branch: `backend/alembic/versions/0003_contacts_templates.py`, `backend/tests/integration/test_contacts_schema.py`, `backend/tests/unit/test_migration_sql.py`, `docs/ERD.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md`.
 
@@ -452,13 +452,37 @@ Migration **0004** fixes all three: it widens the two grants and replaces that c
 | Browser tests | `make e2e` | PASS, 4 of 4 |
 | Secret scan and dependency audit | `make scan` | PASS |
 
+### Review of PR #19 and fixes: 17 December 2026 (macOS)
+The review reproduced defects 1 to 7 with temporary tests in MOCK; 8 and 9 came from reading the code and Meta's documentation. All nine are fixed on the same branch, recorded as D21 with migration 0005.
+
+| # | Defect | Now |
+|---|---|---|
+| 1 | A draft edited during its submission was stored as the submitted wording | Locked while QUEUED or SENDING, 409 `SUBMISSION_IN_PROGRESS` |
+| 2 | A submission stopped by a restricted account could never be repeated | The version is a plain draft again and can be submitted |
+| 3 | A timeout was recorded as REJECTED, and a later sync hid the open draft | UNKNOWN, settled only by a complete sync; an open draft is always shown |
+| 4 | A second version was created again instead of edited, and a status landed on the wrong version | Edited by template ID; the replaced version is ARCHIVED |
+| 5 | The category of an approved template could be changed locally | The category belongs to the version; a change creates a draft |
+| 6 | A failed sync ended as DONE, "0 templates read" | FAILED, or retried when transient |
+| 7 | One template that could not be stored stopped the whole sync | Skipped and counted |
+| 8 | Only the first 100 templates were read | All pages, by cursor only |
+| 9 | A category changed by Meta was ignored | Recorded |
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract | `make check` | PASS |
+| Backend unit | `pytest`, MOCK, no META_* values | PASS, 118 |
+| Integration, RLS, round trip 0005 to 0004 with data | `pytest tests/integration`, MOCK | PASS, 150 |
+| Mutation checks | 11 guards disabled one at a time | Each made at least one test FAIL; restored |
+| Browser tests | `make e2e` | NOT_RUN locally; CI runs them |
+| Live Meta API | none | NOT_RUN, unverified |
+
+Known: before the fixes `test_real_session_and_revoked_member` failed three times locally with `KeyError: 'email'`, on `main` as well; it passed in the later runs. Cause not investigated.
+
 ### UAT status after PR #19
 | ID | Status | Evidence |
 |---|---|---|
 | UAT-007 | PASS in MOCK | `test_templates_api.py`: only a draft on a CONNECTED account can be submitted, a refusal is recorded as REJECTED on the version, an archived template refuses both edit and submit, and an unknown provider status becomes DISABLED rather than sendable. The live provider half stays BLOCKED with UAT-021 |
 | UAT-002, UAT-031 | PASS (template part) | `test_role_matrix_for_template_endpoints` over all seven operations and four roles, with no database change on a denial |
-
-Mutation checks for this PR are NOT_RUN: they need someone to disable one guard at a time on a local stack.
 
 ### Next approved task
 PR 4 of the plan: the import pipeline (upload, mapping, preview, commit). It is blocked until the owner approves the file policy and private storage is enabled in `supabase/config.toml`; see `HANDOVER.md` section 8. PR 5 (templates) and PR 6 (the Contacts and Templates pages with shadcn/ui, approved on 16 December 2026) are not blocked by it. D13 is still unconfirmed: the words work as implemented in Sprint 1, so confirming them changes a constant, not the schema.

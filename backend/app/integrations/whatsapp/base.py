@@ -84,11 +84,15 @@ class TemplateDraft:
     language: str
     category: str
     components: list[dict[str, Any]] = field(default_factory=list)
+    # Set when the provider already has this name and language: the draft edits it.
+    provider_template_id: str | None = None
+    category_changed: bool = True
 
 
 @dataclass(frozen=True)
 class ProviderTemplate:
-    """One template as the provider reports it. `status` is already normalized."""
+    """One template as the provider reports it. `status` is already normalized; `category`
+    is the provider's own word and may be one we do not know."""
 
     provider_template_id: str
     name: str
@@ -110,14 +114,32 @@ class TemplateSubmitted:
 
 @dataclass(frozen=True)
 class TemplateRefused:
-    """The provider did not take the version."""
+    """The provider definitely did not take the version. `verdict` is False when that says
+    nothing about the wording, such as an expired token, so the draft stays a draft."""
 
     reason: str
     retryable: bool
     code: str | None = None
+    verdict: bool = True
 
 
-SubmitResult = TemplateSubmitted | TemplateRefused
+@dataclass(frozen=True)
+class TemplateUnknown:
+    """The request may have been taken. Never sent again automatically; a sync settles it."""
+
+    reason: str
+
+
+@dataclass(frozen=True)
+class TemplateListFailed:
+    """The list could not be read completely, so nothing may be concluded from it."""
+
+    reason: str
+    retryable: bool
+
+
+SubmitResult = TemplateSubmitted | TemplateRefused | TemplateUnknown
+ListResult = list[ProviderTemplate] | TemplateListFailed
 
 # Only these provider statuses are understood. Anything else is not sendable, which is
 # what failing closed means for a template (TDD section 5).
@@ -145,7 +167,7 @@ class MessagingAdapter(Protocol):
 
     def submit_template(self, account: Account, draft: TemplateDraft) -> SubmitResult: ...
 
-    def list_templates(self, account: Account) -> list[ProviderTemplate]: ...
+    def list_templates(self, account: Account) -> ListResult: ...
 
 
 def refuse_unless_sendable(account: Account) -> Rejected | None:
