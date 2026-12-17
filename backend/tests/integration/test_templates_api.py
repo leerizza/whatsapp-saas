@@ -14,7 +14,16 @@ import psycopg
 import pytest
 
 from app.db.session import Database
-from app.integrations.whatsapp.base import ProviderTemplate
+from app.integrations.whatsapp.base import (
+    Account,
+    ListResult,
+    ProviderTemplate,
+    SubmitResult,
+    TemplateDraft,
+    TemplateListFailed,
+    TemplateRefused,
+    TemplateUnknown,
+)
 from app.integrations.whatsapp.mock import MockAdapter, MockScenario
 from app.workers.outbox import OutboxWorker
 from tests.integration.conftest import ROLES, SUPPRESSION_KEY, Api
@@ -477,3 +486,363 @@ def test_role_matrix_for_template_endpoints(
                 "SELECT count(*) FROM app.templates WHERE tenant_id = %s", (workspace,)
             ).fetchone()
             assert after == before, (operation_id, role)
+
+
+# Submission and sync rules (D20) ----------------------------------------------------
+
+REWORDED = [{"type": "BODY", "text": "Halo, jadwal Anda berubah."}]
+
+
+class ScriptedAdapter(MockAdapter):
+    """MOCK whose next answers can be replaced, and which can act during a submission."""
+
+    answers: list[SubmitResult]
+    listing: TemplateListFailed | None = None
+    during: Any = None
+
+    def submit_template(self, account: Account, draft: TemplateDraft) -> SubmitResult:
+        if self.during is not None:
+            self.during()
+        taken = super().submit_template(account, draft)
+        return self.answers.pop(0) if self.answers else taken
+
+    def list_templates(self, account: Account) -> ListResult:
+        return self.listing or super().list_templates(account)
+
+
+@pytest.fixture
+def scripted(scenario: MockScenario) -> ScriptedAdapter:
+    adapter = ScriptedAdapter(scenario)
+    adapter.answers = []
+    return adapter
+
+
+@pytest.fixture
+def scripted_worker(database: Database, scripted: ScriptedAdapter) -> OutboxWorker:
+    return OutboxWorker(database, scripted, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0)
+
+
+def edit(api: Api, workspace: str, template: Any, **changes: Any) -> Any:
+    fields = ("account_id", "name", "language", "category", "components")
+    return api.call(
+        "update_template",
+        "owner",
+        workspace=workspace,
+        path={"id": template["id"]},
+        json={field: template[field] for field in fields} | changes,
+    )
+
+
+def read(api: Api, workspace: str, template: Any) -> Any:
+    return api.call(
+        "get_template", "owner", workspace=workspace, path={"id": template["id"]}
+    ).json()
+
+
+def sync(api: Api, workspace: str, account: str, worker: OutboxWorker) -> str:
+    response = api.call(
+        "sync_templates",
+        "owner",
+        workspace=workspace,
+        json={"account_id": account},
+        key=f"y-{uuid4()}",
+    )
+    assert response.status_code == 202
+    drain(worker)
+    job: str = response.json()["id"]
+    return job
+
+
+def provider_has(
+    admin: psycopg.Connection, scenario: MockScenario, account: str, *found: ProviderTemplate
+) -> None:
+    row = admin.execute(
+        "SELECT phone_number_id FROM app.whatsapp_accounts WHERE id = %s", (account,)
+    ).fetchone()
+    assert row is not None
+    scenario.provider_templates[row[0]] = list(found)
+
+
+def reported(template: Any, **changes: Any) -> ProviderTemplate:
+    values = {
+        "provider_template_id": "prov-1",
+        "name": template["name"],
+        "language": template["language"],
+        "category": template["category"],
+        "status": "APPROVED",
+        "provider_status_raw": "APPROVED",
+        "components": template["components"],
+    }
+    return ProviderTemplate(**(values | changes))
+
+
+def job_state(admin: psycopg.Connection, job: str) -> Any:
+    return admin.execute(
+        "SELECT state, last_error FROM app.outbox_jobs WHERE id = %s", (job,)
+    ).fetchone()
+
+
+def test_a_draft_cannot_change_while_it_is_being_submitted(
+    api: Api, workspace: str, scripted: ScriptedAdapter, scripted_worker: OutboxWorker
+) -> None:
+    template = create(api, workspace, connect_account(api, workspace, scripted_worker))
+    first = submit(api, workspace, template["id"])
+    codes = [edit(api, workspace, template, components=REWORDED).json()["code"]]
+    # A second request with another key is the same job.
+    assert submit(api, workspace, template["id"]).json() == first.json()
+    scripted.during = lambda: codes.append(
+        edit(api, workspace, template, components=REWORDED).json()["code"]
+    )
+    drain(scripted_worker)
+    assert codes == ["SUBMISSION_IN_PROGRESS"] * 2
+    stored = read(api, workspace, template)
+    assert (stored["status"], stored["components"]) == ("PENDING", BODY)
+    assert [draft.components for draft in scripted.submitted] == [BODY]
+
+
+def test_a_submission_stopped_by_the_account_can_be_repeated(
+    api: Api, workspace: str, worker: OutboxWorker, adapter: MockAdapter, admin: psycopg.Connection
+) -> None:
+    account = connect_account(api, workspace, worker)
+    template = create(api, workspace, account)
+    set_status = "UPDATE app.whatsapp_accounts SET status = %s WHERE id = %s"
+    assert submit(api, workspace, template["id"]).status_code == 202
+    admin.execute(set_status, ("RESTRICTED", account))
+    drain(worker)
+    assert adapter.submitted == []
+    admin.execute(set_status, ("CONNECTED", account))
+    assert submit(api, workspace, template["id"]).status_code == 202
+    drain(worker)
+    assert len(adapter.submitted) == 1
+    assert read(api, workspace, template)["status"] == "PENDING"
+
+
+def test_a_refusal_that_is_not_about_the_wording_keeps_the_draft(
+    api: Api, workspace: str, scripted: ScriptedAdapter, scripted_worker: OutboxWorker
+) -> None:
+    template = create(api, workspace, connect_account(api, workspace, scripted_worker))
+    scripted.answers = [TemplateRefused("provider refused (401)", False, "190", verdict=False)]
+    submit(api, workspace, template["id"])
+    drain(scripted_worker)
+    assert read(api, workspace, template)["status"] == "DRAFT"
+    assert submit(api, workspace, template["id"]).status_code == 202
+    drain(scripted_worker)
+    assert read(api, workspace, template)["status"] == "PENDING"
+
+
+@pytest.mark.parametrize("listed", ["same", "other", "absent"])
+def test_an_unknown_outcome_is_settled_only_by_a_sync(
+    api: Api,
+    workspace: str,
+    scripted: ScriptedAdapter,
+    scripted_worker: OutboxWorker,
+    scenario: MockScenario,
+    admin: psycopg.Connection,
+    listed: str,
+) -> None:
+    account = connect_account(api, workspace, scripted_worker)
+    template = create(api, workspace, account)
+    scripted.answers = [TemplateUnknown("no answer after the request was sent")]
+    submit(api, workspace, template["id"])
+    drain(scripted_worker)
+    # Neither a refusal nor a plain draft, and nothing sends it again.
+    assert submit(api, workspace, template["id"]).json()["code"] == "SUBMISSION_UNKNOWN"
+    changed = edit(api, workspace, template, components=REWORDED)
+    assert changed.json()["code"] == "SUBMISSION_UNKNOWN"
+    assert len(scripted.submitted) == 1
+
+    # A list that could not be read settles nothing.
+    scripted.listing = TemplateListFailed("provider answered 401", retryable=False)
+    sync(api, workspace, account, scripted_worker)
+    assert submit(api, workspace, template["id"]).json()["code"] == "SUBMISSION_UNKNOWN"
+    scripted.listing = None
+
+    sample = [{**BODY[0], "example": {"body_text": [["x"]]}}]
+    found = {
+        "same": [reported(template, components=sample)],
+        "other": [reported(template, components=REWORDED)],
+        "absent": [],
+    }[listed]
+    provider_has(admin, scenario, account, *found)
+    sync(api, workspace, account, scripted_worker)
+    states = [(row[0], row[1], row[2]) for row in versions(admin, template["id"])]
+    if listed == "same":
+        assert states == [(1, "APPROVED", "prov-1")]
+        return
+    expected = [(1, "DRAFT", None)] + ([(2, "APPROVED", "prov-1")] if found else [])
+    assert states == expected
+    # The draft is shown, not hidden by what the sync found, and can be submitted again.
+    assert read(api, workspace, template)["status"] == "DRAFT"
+    assert submit(api, workspace, template["id"]).status_code == 202
+    drain(scripted_worker)
+    assert len(scripted.submitted) == 2
+
+
+def test_an_interrupted_submission_is_not_sent_again(
+    api: Api,
+    workspace: str,
+    scripted: ScriptedAdapter,
+    scripted_worker: OutboxWorker,
+    admin: psycopg.Connection,
+) -> None:
+    template = create(api, workspace, connect_account(api, workspace, scripted_worker))
+    job = submit(api, workspace, template["id"]).json()["id"]
+
+    def crash() -> None:
+        raise RuntimeError("the worker stopped")
+
+    scripted.during = crash
+    scripted_worker.run_once()
+    scripted.during = None
+    admin.execute("UPDATE app.outbox_jobs SET available_at = now() WHERE id = %s", (job,))
+    drain(scripted_worker)
+    assert scripted.submitted == []
+    assert job_state(admin, job) == ("DONE", "outcome unknown after an interruption")
+    assert submit(api, workspace, template["id"]).json()["code"] == "SUBMISSION_UNKNOWN"
+
+
+def test_a_job_that_gives_up_before_sending_leaves_a_draft(
+    api: Api,
+    workspace: str,
+    scripted: ScriptedAdapter,
+    scripted_worker: OutboxWorker,
+    admin: psycopg.Connection,
+) -> None:
+    template = create(api, workspace, connect_account(api, workspace, scripted_worker))
+    job = submit(api, workspace, template["id"]).json()["id"]
+    admin.execute("UPDATE app.outbox_jobs SET attempts = 100 WHERE id = %s", (job,))
+    scripted.answers = [TemplateRefused("rate limited", retryable=True, code="429")]
+    drain(scripted_worker)
+    assert job_state(admin, job) == ("FAILED", "rate limited")
+    assert edit(api, workspace, template, components=REWORDED).status_code == 200
+
+
+def test_a_second_version_edits_the_provider_template(
+    api: Api,
+    workspace: str,
+    worker: OutboxWorker,
+    adapter: MockAdapter,
+    scenario: MockScenario,
+    admin: psycopg.Connection,
+) -> None:
+    account = connect_account(api, workspace, worker)
+    template = create(api, workspace, account)
+    submit(api, workspace, template["id"])
+    drain(worker)
+    provider_id = versions(admin, template["id"])[0][2]
+    assert edit(api, workspace, template, components=REWORDED).json()["version"] == 2
+    # The provider does not accept an edit during its review.
+    locked = submit(api, workspace, template["id"])
+    assert (locked.status_code, locked.json()["code"]) == (409, "PROVIDER_VERSION_LOCKED")
+
+    approved = reported(template, provider_template_id=provider_id)
+    provider_has(admin, scenario, account, approved)
+    sync(api, workspace, account, worker)
+    assert submit(api, workspace, template["id"]).status_code == 202
+    drain(worker)
+    sent = adapter.submitted[-1]
+    assert (sent.provider_template_id, sent.category_changed) == (provider_id, False)
+    # The edit replaced version 1 at the provider, so only version 2 is in use.
+    assert [row[:3] for row in versions(admin, template["id"])] == [
+        (1, "ARCHIVED", provider_id),
+        (2, "PENDING", provider_id),
+    ]
+    rejected = reported(
+        template,
+        provider_template_id=provider_id,
+        status="REJECTED",
+        provider_status_raw="REJECTED",
+        components=REWORDED,
+    )
+    provider_has(admin, scenario, account, rejected)
+    sync(api, workspace, account, worker)
+    assert [row[1] for row in versions(admin, template["id"])] == ["ARCHIVED", "REJECTED"]
+
+
+def test_a_refused_edit_leaves_the_approved_version_in_use(
+    api: Api, workspace: str, worker: OutboxWorker, scenario: MockScenario, admin: Any
+) -> None:
+    template = create(api, workspace, connect_account(api, workspace, worker))
+    scenario.template_status[template["name"]] = "APPROVED"
+    submit(api, workspace, template["id"])
+    drain(worker)
+    edit(api, workspace, template, components=REWORDED)
+    scenario.refuse_templates[template["name"]] = "wording not allowed"
+    submit(api, workspace, template["id"])
+    drain(worker)
+    assert [row[1] for row in versions(admin, template["id"])] == ["APPROVED", "REJECTED"]
+
+
+def test_relabelling_an_approved_template_needs_a_new_version(
+    api: Api, workspace: str, worker: OutboxWorker, adapter: MockAdapter, scenario: MockScenario
+) -> None:
+    template = create(api, workspace, connect_account(api, workspace, worker), category="MARKETING")
+    scenario.template_status[template["name"]] = "APPROVED"
+    submit(api, workspace, template["id"])
+    drain(worker)
+    changed = edit(api, workspace, template, category="UTILITY").json()
+    assert (changed["version"], changed["status"], changed["category"]) == (2, "DRAFT", "UTILITY")
+    submit(api, workspace, template["id"])
+    drain(worker)
+    assert adapter.submitted[-1].category_changed
+
+
+def test_sync_follows_a_category_the_provider_changed(
+    api: Api, workspace: str, worker: OutboxWorker, scenario: MockScenario, admin: Any
+) -> None:
+    account = connect_account(api, workspace, worker)
+    template = create(api, workspace, account)
+    submit(api, workspace, template["id"])
+    drain(worker)
+    provider_id = versions(admin, template["id"])[0][2]
+    moved = reported(template, provider_template_id=provider_id, category="MARKETING")
+    provider_has(admin, scenario, account, moved)
+    sync(api, workspace, account, worker)
+    stored = read(api, workspace, template)
+    assert (stored["category"], stored["status"]) == ("MARKETING", "APPROVED")
+    # An unknown category does not hold back the status.
+    paused = reported(
+        template, provider_template_id=provider_id, category="NEW_KIND", status="PAUSED"
+    )
+    provider_has(admin, scenario, account, paused)
+    sync(api, workspace, account, worker)
+    stored = read(api, workspace, template)
+    assert (stored["category"], stored["status"]) == ("MARKETING", "PAUSED")
+
+
+def test_one_unusable_template_does_not_stop_a_sync(
+    api: Api, workspace: str, worker: OutboxWorker, scenario: MockScenario, admin: Any
+) -> None:
+    account = connect_account(api, workspace, worker)
+    good = template_input(account)
+    provider_has(
+        admin,
+        scenario,
+        account,
+        reported(template_input(account), provider_template_id="a", category="TRANSACTIONAL"),
+        reported(template_input(account), provider_template_id="b", components=[{"x": "\x00"}]),
+        reported(good, provider_template_id="c"),
+    )
+    job = sync(api, workspace, account, worker)
+    assert job_state(admin, job) == ("DONE", "3 templates read, 2 skipped")
+    listed = api.call("list_templates", "owner", workspace=workspace).json()["items"]
+    assert [item["name"] for item in listed] == [good["name"]]
+
+
+def test_a_failed_sync_is_not_reported_as_done(
+    api: Api, workspace: str, scripted: ScriptedAdapter, scripted_worker: OutboxWorker, admin: Any
+) -> None:
+    account = connect_account(api, workspace, scripted_worker)
+    scripted.listing = TemplateListFailed("provider answered 401", retryable=False)
+    job = sync(api, workspace, account, scripted_worker)
+    assert job_state(admin, job) == ("FAILED", "provider answered 401")
+    scripted.listing = TemplateListFailed("provider unreachable", retryable=True)
+    job = api.call(
+        "sync_templates",
+        "owner",
+        workspace=workspace,
+        json={"account_id": account},
+        key=f"y-{uuid4()}",
+    ).json()["id"]
+    scripted_worker.run_once()
+    assert job_state(admin, job) == ("PENDING", "provider unreachable")

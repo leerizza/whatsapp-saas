@@ -25,17 +25,21 @@ import { withKey } from '../contacts/queries';
 import { accountsQuery, type Account } from '../integrations/queries';
 import { meQuery, ROLE_NAMES, selectedWorkspace, workspaceQuery } from '../workspaces/queries';
 import {
-  bodyComponents,
   bodyText,
   CATEGORIES,
+  hasOtherParts,
   LANGUAGES,
   TEMPLATE_STATUS,
   templatesQuery,
+  withBody,
   type Template,
 } from './queries';
 
 const READERS = new Set(['OWNER', 'ADMIN', 'OPERATOR']);
 const MANAGERS = new Set(['OWNER', 'ADMIN']);
+// How long the list is read again while the worker handles a request.
+const SUBMIT_WAIT = 60_000;
+const SYNC_WAIT = 20_000;
 
 export function TemplatesPage() {
   const id = selectedWorkspace();
@@ -93,19 +97,44 @@ function TemplateList({
   manager: boolean;
   role: string;
 }) {
-  const templates = useInfiniteQuery(templatesQuery(workspaceId));
+  // Submitted versions by ID, and the last sync, with the moment each was requested. The
+  // API answers DRAFT until the worker has the provider's answer.
+  const [sent, setSent] = useState<ReadonlyMap<string, number>>(new Map());
+  const [syncedAt, setSyncedAt] = useState(0);
+  const submission = (template: Template, readAt: number) => {
+    const at = sent.get(template.version_id);
+    if (at === undefined || template.status !== 'DRAFT') return undefined;
+    return readAt - at < SUBMIT_WAIT ? 'waiting' : 'unsettled';
+  };
+  const templates = useInfiniteQuery({
+    ...templatesQuery(workspaceId),
+    refetchInterval: ({ state }) => {
+      const listed = state.data?.pages.flatMap((page) => page.items) ?? [];
+      const waiting = listed.some((item) => submission(item, state.dataUpdatedAt) === 'waiting');
+      return waiting || state.dataUpdatedAt - syncedAt < SYNC_WAIT ? 2000 : false;
+    },
+  });
   const accounts = useInfiniteQuery(accountsQuery(workspaceId));
   const items = templates.data?.pages.flatMap((page) => page.items) ?? [];
-  const connected = (accounts.data?.pages.flatMap((page) => page.items) ?? []).filter(
-    (account) => account.status === 'CONNECTED',
-  );
+  const known = accounts.data?.pages.flatMap((page) => page.items) ?? [];
+  const connected = known.filter((account) => account.status === 'CONNECTED');
+  // Reading from the provider also works on an account that may not send.
+  const readable = known.filter((account) => account.status !== 'DISCONNECTED');
 
   return (
     <Card title="Daftar template">
       {manager ? (
         <div className="flex flex-wrap items-end gap-3">
           <TemplateForm workspaceId={workspaceId} accounts={connected} />
-          <SyncTemplates workspaceId={workspaceId} accounts={connected} />
+          <SyncTemplates
+            workspaceId={workspaceId}
+            accounts={readable}
+            onSynced={() => {
+              // A sync settles what was unsettled, so the earlier notes no longer apply.
+              setSent(new Map());
+              setSyncedAt(Date.now());
+            }}
+          />
         </div>
       ) : (
         <p className="text-muted">
@@ -113,7 +142,7 @@ function TemplateList({
           dapat membuat, mengirim atau menyelaraskan template.
         </p>
       )}
-      {manager && connected.length === 0 && (
+      {manager && accounts.isSuccess && connected.length === 0 && (
         <p role="status">
           Belum ada akun WhatsApp yang terhubung.{' '}
           <Link className="text-accent underline" to="/integrations">
@@ -140,36 +169,52 @@ function TemplateList({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {items.map((template) => (
-              <TableRow key={template.id}>
-                <TableCell>{template.name}</TableCell>
-                <TableCell>{template.language}</TableCell>
-                <TableCell>
-                  {CATEGORIES.find(([value]) => value === template.category)?.[1] ??
-                    template.category}
-                </TableCell>
-                <TableCell>{template.version}</TableCell>
-                <TableCell className={TEMPLATE_STATUS[template.status].tone}>
-                  {TEMPLATE_STATUS[template.status].text}
-                </TableCell>
-                <TableCell className="space-x-2 whitespace-nowrap">
-                  <TemplatePreview template={template} />
-                  {manager && template.status !== 'ARCHIVED' && (
-                    <TemplateForm
-                      workspaceId={workspaceId}
-                      accounts={connected}
-                      template={template}
-                    />
-                  )}
-                  {manager && template.status === 'DRAFT' && (
-                    <SubmitTemplate workspaceId={workspaceId} template={template} />
-                  )}
-                  {manager && template.status !== 'ARCHIVED' && (
-                    <ArchiveTemplate workspaceId={workspaceId} template={template} />
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
+            {items.map((template) => {
+              const submitting = submission(template, templates.dataUpdatedAt);
+              const editable =
+                manager && template.status !== 'ARCHIVED' && submitting !== 'waiting';
+              return (
+                <TableRow key={template.id}>
+                  <TableCell>{template.name}</TableCell>
+                  <TableCell>{template.language}</TableCell>
+                  <TableCell>
+                    {CATEGORIES.find(([value]) => value === template.category)?.[1] ??
+                      template.category}
+                  </TableCell>
+                  <TableCell>{template.version}</TableCell>
+                  <TableCell className={TEMPLATE_STATUS[template.status].tone}>
+                    {submitting === 'waiting' && 'Sedang diajukan…'}
+                    {submitting === 'unsettled' &&
+                      'Belum ada jawaban pengajuan. Selaraskan template untuk memastikannya.'}
+                    {!submitting && TEMPLATE_STATUS[template.status].text}
+                  </TableCell>
+                  <TableCell className="space-x-2 whitespace-nowrap">
+                    <TemplatePreview template={template} />
+                    {editable && (
+                      <TemplateForm
+                        workspaceId={workspaceId}
+                        accounts={connected}
+                        template={template}
+                      />
+                    )}
+                    {editable && template.status === 'DRAFT' && (
+                      <SubmitTemplate
+                        workspaceId={workspaceId}
+                        template={template}
+                        onSent={() => {
+                          setSent((current) =>
+                            new Map(current).set(template.version_id, Date.now()),
+                          );
+                        }}
+                      />
+                    )}
+                    {manager && template.status !== 'ARCHIVED' && (
+                      <ArchiveTemplate workspaceId={workspaceId} template={template} />
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       )}
@@ -199,6 +244,11 @@ function TemplatePreview({ template }: { template: Template }) {
         <p className="mt-2 whitespace-pre-wrap rounded-md border border-line/40 p-3">
           {bodyText(template) || 'Template ini tidak memiliki bagian isi.'}
         </p>
+        {hasOtherParts(template) && (
+          <p className="mt-2 text-muted">
+            Template ini juga memiliki bagian lain, misalnya header, footer atau tombol.
+          </p>
+        )}
         {template.status === 'REJECTED' && (
           <p className="mt-2 text-muted">
             Alasan penolakan dari penyedia belum ditampilkan di sini; periksa di Meta Business
@@ -229,7 +279,7 @@ function TemplateForm({
       name: editing ? template.name : text(form, 'name'),
       language: editing ? template.language : text(form, 'language'),
       category: text(form, 'category') as (typeof CATEGORIES)[number][0],
-      components: bodyComponents(text(form, 'body')),
+      components: withBody(template?.components ?? [], text(form, 'body')),
     };
     if (editing) {
       unwrap(
@@ -266,7 +316,9 @@ function TemplateForm({
           {editing ? (
             <p className="text-muted">
               Nama, bahasa dan akun adalah identitas template di penyedia dan tidak dapat diubah.
-              Mengubah isi setelah template dikirim membuat versi baru sebagai draf.
+              Mengubah isi atau kategori setelah template diajukan membuat versi baru sebagai draf.
+              {hasOtherParts(template) &&
+                ' Header, footer dan tombol yang sudah ada tetap dipertahankan.'}
             </p>
           ) : (
             <>
@@ -330,7 +382,15 @@ function TemplateForm({
   );
 }
 
-function SubmitTemplate({ workspaceId, template }: { workspaceId: string; template: Template }) {
+function SubmitTemplate({
+  workspaceId,
+  template,
+  onSent,
+}: {
+  workspaceId: string;
+  template: Template;
+  onSent: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const queryClient = useQueryClient();
   const send = useMutation({
@@ -341,8 +401,9 @@ function SubmitTemplate({ workspaceId, template }: { workspaceId: string; templa
         }),
       ),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId, 'templates'] });
       setOpen(false);
+      onSent();
+      await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId, 'templates'] });
     },
   });
 
@@ -359,10 +420,13 @@ function SubmitTemplate({ workspaceId, template }: { workspaceId: string; templa
           Versi ini dikirim ke penyedia untuk ditinjau dan tidak dapat diubah lagi. Persetujuan
           adalah keputusan penyedia, bukan hasil langsung dari tindakan ini.
         </p>
-        <Status
-          error={send.isError ? messageOf(send.error) : undefined}
-          success={send.isSuccess ? 'Permintaan diterima dan sedang diproses.' : undefined}
-        />
+        {template.version > 1 && (
+          <p className="mt-2">
+            Jika penyedia menerima perubahan ini, versi yang dipakai sebelumnya langsung berhenti
+            digunakan, juga selama versi baru ditinjau.
+          </p>
+        )}
+        <Status error={send.isError ? messageOf(send.error) : undefined} />
         <DialogFooter>
           <Button
             variant="secondary"
@@ -440,7 +504,15 @@ function ArchiveTemplate({ workspaceId, template }: { workspaceId: string; templ
   );
 }
 
-function SyncTemplates({ workspaceId, accounts }: { workspaceId: string; accounts: Account[] }) {
+function SyncTemplates({
+  workspaceId,
+  accounts,
+  onSynced,
+}: {
+  workspaceId: string;
+  accounts: Account[];
+  onSynced: () => void;
+}) {
   const queryClient = useQueryClient();
   const [accountId, setAccountId] = useState('');
   const chosen = accountId || accounts[0]?.id || '';
@@ -453,6 +525,7 @@ function SyncTemplates({ workspaceId, accounts }: { workspaceId: string; account
         }),
       ),
     onSuccess: async () => {
+      onSynced();
       await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId, 'templates'] });
     },
   });

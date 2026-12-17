@@ -45,10 +45,22 @@ export const templatesQuery = (workspaceId: string) =>
       ),
   });
 
+const isBody = (part: Template['components'][number]) =>
+  typeof part['type'] === 'string' && part['type'].toUpperCase() === 'BODY';
+
 /** The body text of a template, which is the only part this page edits. */
 export function bodyText(template: Template): string {
-  const body = template.components.find((part) => part['type'] === 'BODY');
-  return typeof body?.['text'] === 'string' ? body['text'] : '';
+  const text = template.components.find(isBody)?.['text'];
+  return typeof text === 'string' ? text : '';
 }
 
-export const bodyComponents = (value: string) => [{ type: 'BODY', text: value }];
+/** Parts such as a header, footer or buttons, which this page keeps but cannot edit. */
+export const hasOtherParts = (template: Template) =>
+  template.components.some((part) => !isBody(part));
+
+/** Replaces only the body text. An edit replaces every component at the provider (D21), so
+ * a part left out here would be removed from the template. */
+export function withBody(components: Template['components'], value: string) {
+  if (!components.some(isBody)) return [...components, { type: 'BODY', text: value }];
+  return components.map((part) => (isBody(part) ? { ...part, text: value } : part));
+}

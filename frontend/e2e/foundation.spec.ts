@@ -176,7 +176,7 @@ test('manage a contact, its consent and a template in MOCK', async ({ page }) =>
   await page.getByLabel('Nomor WhatsApp').fill(phone);
   await page.getByLabel('Label').fill('langganan');
   await page.getByRole('button', { name: 'Simpan' }).click();
-  await expect(page.getByText('Belum ada persetujuan')).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Belum ada persetujuan' })).toBeVisible();
 
   // Consent is recorded with its evidence, and the list then says so.
   await page.getByRole('button', { name: 'Persetujuan' }).click();
@@ -185,7 +185,7 @@ test('manage a contact, its consent and a template in MOCK', async ({ page }) =>
   await page.getByRole('button', { name: 'Catat persetujuan' }).click();
   await expect(page.getByText('Setuju · Pengingat janji', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Tutup' }).click();
-  await expect(page.getByText('Setuju menerima pesan')).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Setuju menerima pesan' })).toBeVisible();
   await checkLayout(page);
 
   await page.getByRole('link', { name: 'Template' }).click();

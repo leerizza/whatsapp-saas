@@ -13,6 +13,7 @@ from app.integrations.whatsapp.base import (
     Account,
     AccountCheck,
     AccountStatus,
+    ListResult,
     ProviderTemplate,
     Rejected,
     SendResult,
@@ -77,7 +78,9 @@ class MockAdapter:
     def submit_template(self, account: Account, draft: TemplateDraft) -> SubmitResult:
         refused = refuse_unless_sendable(account)
         if refused:
-            return TemplateRefused(reason=refused.reason, retryable=False, code="ACCOUNT")
+            return TemplateRefused(
+                reason=refused.reason, retryable=False, code="ACCOUNT", verdict=False
+            )
         reason = self.scenario.refuse_templates.get(draft.name)
         if reason is not None:
             return TemplateRefused(reason=reason, retryable=False, code="MOCK")
@@ -85,10 +88,11 @@ class MockAdapter:
         status = self.scenario.template_status.get(draft.name, "PENDING")
         digest = hashlib.sha256(f"{draft.name}:{draft.language}".encode()).hexdigest()[:24]
         return TemplateSubmitted(
-            provider_template_id=f"mock-tpl-{digest}",
+            # An edit keeps the ID, as it does at the real provider.
+            provider_template_id=draft.provider_template_id or f"mock-tpl-{digest}",
             status=status,
             provider_status_raw=f"MOCK_{status}",
         )
 
-    def list_templates(self, account: Account) -> list[ProviderTemplate]:
+    def list_templates(self, account: Account) -> ListResult:
         return list(self.scenario.provider_templates.get(account.phone_number_id, []))

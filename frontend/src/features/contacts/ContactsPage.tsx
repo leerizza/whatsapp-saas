@@ -216,48 +216,14 @@ function ContactList({
 function ContactForm({ workspaceId, contact }: { workspaceId: string; contact?: Contact }) {
   const [open, setOpen] = useState(false);
   const editing = contact !== undefined;
-  const queryClient = useQueryClient();
-  // An edit needs the revision the server last gave for this contact.
+  // The form is filled from the same read that gave the revision. Filling it from the list
+  // would let an older list overwrite a newer contact under a fresh revision (D18).
   const current = useQuery({
     ...contactQuery(workspaceId, contact?.id ?? ''),
     enabled: open && editing,
-  });
-
-  const { busy, error, onSubmit } = useSubmit(async (form) => {
-    const tags = text(form, 'tags')
-      .split(',')
-      .map((tag) => tag.trim())
-      .filter(Boolean);
-    const body = {
-      full_name: text(form, 'full_name'),
-      phone_number: text(form, 'phone_number'),
-      tags,
-      ...(text(form, 'external_reference')
-        ? { external_reference: text(form, 'external_reference') }
-        : {}),
-    };
-    if (editing) {
-      if (!current.data) return 'Revisi kontak belum dimuat. Coba lagi.';
-      unwrap(
-        await api.PATCH('/api/v1/contacts/{id}', {
-          params: {
-            path: { id: contact.id },
-            header: { ...workspaceHeader(workspaceId), 'If-Match': current.data.revision },
-          },
-          body,
-        }),
-      );
-    } else {
-      unwrap(
-        await api.POST('/api/v1/contacts', {
-          params: { header: withKey(workspaceId) },
-          body,
-        }),
-      );
-    }
-    await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId, 'contacts'] });
-    setOpen(false);
-    return undefined;
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 
   return (
@@ -271,52 +237,111 @@ function ContactForm({ workspaceId, contact }: { workspaceId: string; contact?: 
         <DialogHeader>
           <DialogTitle>{editing ? 'Ubah kontak' : 'Kontak baru'}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={onSubmit} className="space-y-4">
-          <Field
-            label="Nama lengkap"
-            name="full_name"
-            required
-            maxLength={150}
-            defaultValue={contact?.full_name ?? ''}
+        {editing && current.isFetching && <p role="status">Memuat kontak…</p>}
+        {editing && !current.isFetching && current.isError && (
+          <Status error={messageOf(current.error)} />
+        )}
+        {(!editing || (current.isSuccess && !current.isFetching)) && (
+          <ContactFields
+            workspaceId={workspaceId}
+            saved={editing ? current.data : undefined}
+            onClose={() => {
+              setOpen(false);
+            }}
           />
-          <Field
-            label="Nomor WhatsApp"
-            name="phone_number"
-            required={!editing}
-            placeholder="+6281200000001"
-            hint="Format internasional, diawali tanda plus."
-            defaultValue={contact?.phone_number ?? ''}
-          />
-          <Field
-            label="Referensi internal"
-            name="external_reference"
-            maxLength={128}
-            hint="Opsional, misalnya nomor pelanggan."
-            defaultValue={contact?.external_reference ?? ''}
-          />
-          <Field
-            label="Label"
-            name="tags"
-            hint="Pisahkan dengan koma."
-            defaultValue={contact?.tags.join(', ') ?? ''}
-          />
-          <Status error={error} />
-          <DialogFooter>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setOpen(false);
-              }}
-            >
-              Batal
-            </Button>
-            <Button type="submit" disabled={busy || (editing && current.isPending)}>
-              {busy ? 'Menyimpan…' : 'Simpan'}
-            </Button>
-          </DialogFooter>
-        </form>
+        )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ContactFields({
+  workspaceId,
+  saved,
+  onClose,
+}: {
+  workspaceId: string;
+  saved: { contact: Contact; revision: string } | undefined;
+  onClose: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const contact = saved?.contact;
+
+  const { busy, error, onSubmit } = useSubmit(async (form) => {
+    const phone = text(form, 'phone_number');
+    const body = {
+      full_name: text(form, 'full_name'),
+      // Sent empty as null, so that a reference can also be removed.
+      external_reference: text(form, 'external_reference') || null,
+      tags: text(form, 'tags')
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+    };
+    if (saved) {
+      unwrap(
+        await api.PATCH('/api/v1/contacts/{id}', {
+          params: {
+            path: { id: saved.contact.id },
+            header: { ...workspaceHeader(workspaceId), 'If-Match': saved.revision },
+          },
+          // A contact the provider knows without a number keeps that.
+          body: phone ? { ...body, phone_number: phone } : body,
+        }),
+      );
+    } else {
+      unwrap(
+        await api.POST('/api/v1/contacts', {
+          params: { header: withKey(workspaceId) },
+          body: { ...body, phone_number: phone },
+        }),
+      );
+    }
+    await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId, 'contacts'] });
+    onClose();
+    return undefined;
+  });
+
+  return (
+    <form onSubmit={onSubmit} className="space-y-4">
+      <Field
+        label="Nama lengkap"
+        name="full_name"
+        required
+        maxLength={150}
+        defaultValue={contact?.full_name ?? ''}
+      />
+      <Field
+        label="Nomor WhatsApp"
+        name="phone_number"
+        required={!contact || contact.phone_number !== null}
+        placeholder="+6281200000001"
+        hint="Format internasional, diawali tanda plus."
+        defaultValue={contact?.phone_number ?? ''}
+      />
+      <Field
+        label="Referensi internal"
+        name="external_reference"
+        maxLength={128}
+        hint="Opsional, misalnya nomor pelanggan."
+        defaultValue={contact?.external_reference ?? ''}
+      />
+      <Field
+        label="Label"
+        name="tags"
+        hint="Pisahkan dengan koma."
+        defaultValue={contact?.tags.join(', ') ?? ''}
+      />
+      <Status error={error} />
+      <DialogFooter>
+        <Button variant="secondary" onClick={onClose}>
+          Batal
+        </Button>
+        <Button type="submit" disabled={busy}>
+          {busy ? 'Menyimpan…' : 'Simpan'}
+        </Button>
+      </DialogFooter>
+    </form>
   );
 }
 

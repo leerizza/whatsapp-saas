@@ -1,4 +1,5 @@
 import { useState, type SubmitEvent } from 'react';
+import { messageOf } from '../../lib/api';
 
 /** Runs a form action once at a time and keeps its error text. */
 export function useSubmit(action: (form: FormData) => Promise<string | undefined>) {
@@ -12,8 +13,8 @@ export function useSubmit(action: (form: FormData) => Promise<string | undefined
     setError(undefined);
     try {
       setError(await action(form));
-    } catch {
-      setError('Tidak dapat terhubung ke server. Periksa koneksi Anda.');
+    } catch (failure) {
+      setError(messageOf(failure));
     } finally {
       setBusy(false);
     }

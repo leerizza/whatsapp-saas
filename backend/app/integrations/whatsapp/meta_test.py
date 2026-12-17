@@ -16,14 +16,17 @@ from app.integrations.whatsapp.base import (
     Accepted,
     Account,
     AccountCheck,
+    ListResult,
     ProviderTemplate,
     Rejected,
     SendResult,
     SubmitResult,
     TemplateDraft,
+    TemplateListFailed,
     TemplateMessage,
     TemplateRefused,
     TemplateSubmitted,
+    TemplateUnknown,
     Unknown,
     normalize_template_status,
     refuse_unless_sendable,
@@ -31,6 +34,7 @@ from app.integrations.whatsapp.base import (
 
 GRAPH_HOST = "https://graph.facebook.com"
 TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+MAX_TEMPLATE_PAGES = 100
 
 
 @dataclass(frozen=True)
@@ -134,53 +138,79 @@ class MetaTestAdapter:
         return _classify(response)
 
     def submit_template(self, account: Account, draft: TemplateDraft) -> SubmitResult:
-        """Creates the template on the test WABA. Approval is Meta's to give, later.
+        """Creates the template on the test WABA, or edits the one it already has: creating
+        the same name and language again is refused. Approval is Meta's to give, later.
 
-        Unverified against the live API: the test WABA is blocked, so UAT-021 covers this
-        path only in MOCK (D20).
+        Unverified against the live API while the test WABA is blocked (D20).
         """
         if not self._is_test_account(account):
             return TemplateRefused(
-                reason="not the configured test account", retryable=False, code="TEST"
+                reason="not the configured test account",
+                retryable=False,
+                code="TEST",
+                verdict=False,
             )
-        body: dict[str, Any] = {
-            "name": draft.name,
-            "language": draft.language,
-            "category": draft.category,
-            "components": draft.components,
-        }
+        existing = draft.provider_template_id
+        body: dict[str, Any] = {"components": draft.components}
+        if existing is None:
+            path = f"{self._config.waba_id}/message_templates"
+            body |= {"name": draft.name, "language": draft.language, "category": draft.category}
+        elif existing.isascii() and existing.isdigit():
+            path = existing
+            if draft.category_changed:
+                body["category"] = draft.category
+        else:
+            return TemplateRefused(
+                reason="not a Meta template ID", retryable=False, code="TEST", verdict=False
+            )
         try:
             response = self._http.post(
-                self._url(f"{self._config.waba_id}/message_templates"),
+                self._url(path),
                 headers=self._headers(),
                 json=body,
                 timeout=TIMEOUT,
                 follow_redirects=False,
             )
+        except httpx.ConnectError, httpx.ConnectTimeout:
+            # The request never reached Meta.
+            return TemplateRefused(reason="provider unreachable", retryable=True, code="CONNECT")
         except httpx.HTTPError:
-            # A template may exist at the provider after a failed read, so this is not
-            # retried automatically; a sync reconciles it.
-            return TemplateRefused(reason="provider unreachable", retryable=False, code="CONNECT")
-        return _classify_submission(response)
+            return TemplateUnknown(reason="no answer after the request was sent")
+        return _classify_submission(response, existing)
 
-    def list_templates(self, account: Account) -> list[ProviderTemplate]:
-        """Reads the templates of the test WABA. A response that cannot be read is empty,
-        so a sync never invents or removes anything."""
+    def list_templates(self, account: Account) -> ListResult:
+        """Reads every page, or reports a failure: a partial list must not look complete."""
         if not self._is_test_account(account):
-            return []
-        try:
-            response = self._http.get(
-                self._url(f"{self._config.waba_id}/message_templates"),
-                params={"fields": "id,name,language,category,status,components", "limit": "100"},
-                headers=self._headers(),
-                timeout=TIMEOUT,
-                follow_redirects=False,
-            )
-        except httpx.HTTPError:
-            return []
-        if response.status_code != 200:
-            return []
-        return _provider_templates(response)
+            return TemplateListFailed(reason="not the configured test account", retryable=False)
+        found: list[ProviderTemplate] = []
+        params = {"fields": "id,name,language,category,status,components", "limit": "100"}
+        for _ in range(MAX_TEMPLATE_PAGES):
+            try:
+                response = self._http.get(
+                    self._url(f"{self._config.waba_id}/message_templates"),
+                    params=params,
+                    headers=self._headers(),
+                    timeout=TIMEOUT,
+                    follow_redirects=False,
+                )
+            except httpx.HTTPError:
+                return TemplateListFailed(reason="provider unreachable", retryable=True)
+            status = response.status_code
+            if status != 200:
+                return TemplateListFailed(
+                    reason=f"provider answered {status}", retryable=status == 429 or status >= 500
+                )
+            page = _template_page(response)
+            if page is None:
+                return TemplateListFailed(reason="unreadable template list", retryable=True)
+            entries, after = page
+            found += entries
+            if after is None:
+                return found
+            # Only the cursor is used. The `next` URL is never followed: it would receive
+            # the token.
+            params = {**params, "after": after}
+        return TemplateListFailed(reason="too many template pages", retryable=False)
 
 
 def _health(response: httpx.Response) -> AccountCheck:
@@ -245,60 +275,69 @@ def _classify(response: httpx.Response) -> SendResult:
     return Unknown(reason=f"provider answered {status}")
 
 
-def _classify_submission(response: httpx.Response) -> SubmitResult:
-    """Only a response carrying a template ID counts as taken."""
+def _classify_submission(response: httpx.Response, existing: str | None) -> SubmitResult:
+    """A creation answers with the template ID; an edit confirms the ID it was sent to."""
     try:
         data: Any = response.json()
     except ValueError:
         data = None
-    if response.status_code in (200, 201) and isinstance(data, dict):
-        provider_id = data.get("id")
+    status = response.status_code
+    if status in (200, 201):
+        answer = data if isinstance(data, dict) else {}
+        provider_id = answer.get("id")
+        if existing is not None:
+            provider_id = existing if answer.get("success") is True else None
         if isinstance(provider_id, str) and provider_id:
-            raw = data.get("status")
+            raw = answer.get("status")
             raw_status = raw if isinstance(raw, str) else "PENDING"
             return TemplateSubmitted(
                 provider_template_id=provider_id,
                 status=normalize_template_status(raw_status),
                 provider_status_raw=raw_status[:128],
             )
-        return TemplateRefused(
-            reason="success response without a template ID", retryable=False, code=None
-        )
+        return TemplateUnknown(reason="success response without a confirmation")
     code = None
     if isinstance(data, dict) and isinstance(data.get("error"), dict):
         value = data["error"].get("code")
         code = str(value) if value is not None else None
-    if response.status_code == 429:
+    if status == 429:
         return TemplateRefused(reason="rate limited", retryable=True, code=code or "429")
-    return TemplateRefused(
-        reason=f"provider refused ({response.status_code})", retryable=False, code=code
-    )
+    if 400 <= status < 500:
+        return TemplateRefused(
+            reason=f"provider refused ({status})",
+            retryable=False,
+            code=code,
+            verdict=status not in (401, 403),
+        )
+    return TemplateUnknown(reason=f"provider answered {status}")
 
 
-def _provider_templates(response: httpx.Response) -> list[ProviderTemplate]:
+def _template_page(response: httpx.Response) -> tuple[list[ProviderTemplate], str | None] | None:
+    """The templates of one page and the cursor of the next; None if it cannot be read."""
     try:
         data: Any = response.json()
     except ValueError:
-        return []
+        return None
     entries = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        return None
     found: list[ProviderTemplate] = []
-    for entry in entries if isinstance(entries, list) else []:
+    for entry in entries:
         if not isinstance(entry, dict):
             continue
         provider_id, name = entry.get("id"), entry.get("name")
         language, raw_status = entry.get("language"), entry.get("status")
-        category = entry.get("category")
         if not (isinstance(provider_id, str) and isinstance(name, str)):
             continue
         if not (isinstance(language, str) and isinstance(raw_status, str)):
             continue
-        components = entry.get("components")
+        category, components = entry.get("category"), entry.get("components")
         found.append(
             ProviderTemplate(
                 provider_template_id=provider_id,
                 name=name,
                 language=language,
-                category=category if isinstance(category, str) else "UTILITY",
+                category=category if isinstance(category, str) else "UNKNOWN",
                 status=normalize_template_status(raw_status),
                 provider_status_raw=raw_status[:128],
                 components=[item for item in components if isinstance(item, dict)]
@@ -306,4 +345,10 @@ def _provider_templates(response: httpx.Response) -> list[ProviderTemplate]:
                 else [],
             )
         )
-    return found
+    paging = data.get("paging")
+    if not isinstance(paging, dict) or not paging.get("next"):
+        return found, None
+    cursors = paging.get("cursors")
+    after = cursors.get("after") if isinstance(cursors, dict) else None
+    # More pages exist but cannot be reached: the list is not complete.
+    return (found, after) if isinstance(after, str) and after else None

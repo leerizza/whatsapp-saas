@@ -10,7 +10,6 @@ Rules this module keeps (TDD 6, D8):
   worker whose lease expired cannot overwrite the work of the worker that took over.
 """
 
-import json
 import logging
 import random
 import signal
@@ -32,15 +31,24 @@ from app.integrations.whatsapp.base import (
     Accepted,
     Account,
     MessagingAdapter,
-    ProviderTemplate,
     Recipient,
     Rejected,
     TemplateDraft,
+    TemplateListFailed,
     TemplateMessage,
+    TemplateRefused,
     TemplateSubmitted,
+    TemplateUnknown,
     Unknown,
 )
 from app.workers.inbound import StatusNotMatched, WebhookProcessor
+from app.workers.templates import (
+    abandon_submission,
+    live_version,
+    record_sync,
+    record_taken,
+    set_submission,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -64,67 +72,6 @@ class Retry(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
-
-
-def _record_provider_template(
-    connection: Connection, tenant_id: UUID, account_id: UUID, found: ProviderTemplate
-) -> None:
-    """Matches the provider's template to ours by name and language, and its version by the
-    provider's own ID, so a repeated sync updates rather than piles up versions."""
-    template = _row(
-        connection,
-        "SELECT id FROM app.templates WHERE account_id = :account AND name = :name"
-        " AND language = :language",
-        account=account_id,
-        name=found.name,
-        language=found.language,
-    )
-    if template is None:
-        template = _row(
-            connection,
-            "INSERT INTO app.templates (tenant_id, account_id, name, language, category)"
-            " VALUES (:tenant, :account, :name, :language, :category) RETURNING id",
-            tenant=tenant_id,
-            account=account_id,
-            name=found.name,
-            language=found.language,
-            category=found.category,
-        )
-        if template is None:
-            raise RuntimeError("INSERT ... RETURNING produced no row")
-    version = _row(
-        connection,
-        "SELECT id FROM app.template_versions WHERE template_id = :template"
-        " AND provider_template_id = :provider",
-        template=template["id"],
-        provider=found.provider_template_id,
-    )
-    if version is not None:
-        connection.execute(
-            text(
-                "UPDATE app.template_versions SET status = :status, provider_status_raw = :raw,"
-                " synced_at = now(), updated_at = now() WHERE id = :id"
-            ),
-            {"status": found.status, "raw": found.provider_status_raw, "id": version["id"]},
-        )
-        return
-    connection.execute(
-        text(
-            "INSERT INTO app.template_versions (tenant_id, template_id, version, components,"
-            " status, provider_template_id, provider_status_raw, synced_at)"
-            " SELECT :tenant, :template, coalesce(max(version), 0) + 1,"
-            " CAST(:components AS jsonb), :status, :provider, :raw, now()"
-            " FROM app.template_versions WHERE template_id = :template"
-        ),
-        {
-            "tenant": tenant_id,
-            "template": template["id"],
-            "components": json.dumps(found.components),
-            "status": found.status,
-            "provider": found.provider_template_id,
-            "raw": found.provider_status_raw,
-        },
-    )
 
 
 def backoff(attempts: int, jitter: Callable[[float], float]) -> float:
@@ -185,7 +132,8 @@ class OutboxWorker:
     def _reschedule(self, job: Job, reason: str) -> None:
         with self._database.worker_transaction(job.tenant_id) as connection:
             if job.attempts >= MAX_ATTEMPTS:
-                self._finish(connection, job, "FAILED", reason[:256])
+                if self._finish(connection, job, "FAILED", reason[:256]):
+                    abandon_submission(connection, job.id)
                 return
             connection.execute(
                 text(
@@ -255,67 +203,90 @@ class OutboxWorker:
     # Templates ----------------------------------------------------------------------
 
     def _submit_template(self, job: Job) -> None:
-        """Sends one draft version to the provider. Only its answer moves the version on."""
+        """Sends one draft version. SENDING is committed before the call, so a worker that
+        dies in between leaves an unknown outcome behind and not a second submission."""
         with self._database.worker_transaction(job.tenant_id) as connection:
             row = _row(
                 connection,
-                "SELECT v.id AS version_id, v.status, v.components, t.name, t.language,"
-                " t.category, t.archived_at, a.waba_id, a.phone_number_id,"
-                " a.status AS account_status"
+                "SELECT v.id AS version_id, v.status, v.submission, v.components, v.category,"
+                " t.id AS template_id, t.name, t.language, t.archived_at, a.waba_id,"
+                " a.phone_number_id, a.status AS account_status"
                 " FROM app.outbox_jobs j"
                 " JOIN app.template_versions v"
                 " ON v.tenant_id = j.tenant_id AND v.id = j.template_version_id"
                 " JOIN app.templates t ON t.tenant_id = v.tenant_id AND t.id = v.template_id"
                 " JOIN app.whatsapp_accounts a"
                 " ON a.tenant_id = t.tenant_id AND a.id = t.account_id"
-                " WHERE j.id = :id",
+                " WHERE j.id = :id AND j.state = 'LEASED' AND j.attempts = :attempts"
+                " FOR UPDATE OF v, t",
                 id=job.id,
+                attempts=job.attempts,
             )
-            if row is None or row["status"] != "DRAFT" or row["archived_at"] is not None:
-                # Already submitted, archived or gone: there is nothing left to send.
-                self._finish(connection, job, "DONE", None if row is None else "not a draft")
+            if row is None:
+                return  # Another worker took this job over.
+            if row["submission"] == "SENDING":
+                set_submission(connection, row["version_id"], "UNKNOWN")
+                self._finish(connection, job, "DONE", "outcome unknown after an interruption")
+                return
+            if row["submission"] != "QUEUED" or row["archived_at"] is not None:
+                if row["submission"] == "QUEUED":
+                    set_submission(connection, row["version_id"], None)
+                self._finish(connection, job, "DONE", "nothing to submit")
                 return
             if row["account_status"] != "CONNECTED":
+                # Never sent, so it is a plain draft that can be submitted again.
+                set_submission(connection, row["version_id"], None)
                 self._finish(connection, job, "DONE", "ACCOUNT_" + row["account_status"])
                 return
+            live = live_version(connection, row["template_id"])
+            set_submission(connection, row["version_id"], "SENDING")
         account = Account(row["waba_id"], row["phone_number_id"], row["account_status"])
         draft = TemplateDraft(
             name=row["name"],
             language=row["language"],
             category=row["category"],
             components=list(row["components"]),
+            provider_template_id=None if live is None else live["provider_template_id"],
+            category_changed=live is None or live["category"] != row["category"],
         )
         result = self._adapter.submit_template(account, draft)
-        if not isinstance(result, TemplateSubmitted) and result.retryable:
-            raise Retry(result.reason)
         with self._database.worker_transaction(job.tenant_id) as connection:
             if isinstance(result, TemplateSubmitted):
-                connection.execute(
-                    text(
-                        "UPDATE app.template_versions SET provider_template_id = :provider,"
-                        " status = :status, provider_status_raw = :raw, synced_at = now(),"
-                        " updated_at = now() WHERE id = :id AND status = 'DRAFT'"
-                    ),
-                    {
-                        "provider": result.provider_template_id,
-                        "status": result.status,
-                        "raw": result.provider_status_raw,
-                        "id": row["version_id"],
-                    },
+                record_taken(
+                    connection,
+                    row["template_id"],
+                    row["version_id"],
+                    result.provider_template_id,
+                    result.status,
+                    result.provider_status_raw,
                 )
                 self._finish(connection, job, "DONE")
                 return
-            # A refusal is the provider's verdict on this wording, so it is recorded.
-            raw = (result.code or "REFUSED") + ": " + result.reason
-            connection.execute(
-                text(
-                    "UPDATE app.template_versions SET status = 'REJECTED',"
-                    " provider_status_raw = :raw, synced_at = now(), updated_at = now()"
-                    " WHERE id = :id AND status = 'DRAFT'"
-                ),
-                {"raw": raw[:128], "id": row["version_id"]},
-            )
-            self._finish(connection, job, "DONE", result.reason[:256])
+            if isinstance(result, TemplateUnknown):
+                set_submission(connection, row["version_id"], "UNKNOWN")
+                self._finish(connection, job, "DONE", "outcome unknown: " + result.reason[:200])
+                return
+            if not result.retryable:
+                if result.verdict:
+                    self._record_refusal(connection, row["version_id"], result)
+                else:
+                    set_submission(connection, row["version_id"], None)
+                self._finish(connection, job, "DONE", result.reason[:256])
+                return
+            set_submission(connection, row["version_id"], "QUEUED")
+        raise Retry(result.reason)
+
+    @staticmethod
+    def _record_refusal(connection: Connection, version_id: UUID, result: TemplateRefused) -> None:
+        """A refusal of this wording. The version the provider already has is unaffected."""
+        connection.execute(
+            text(
+                "UPDATE app.template_versions SET status = 'REJECTED', submission = NULL,"
+                " provider_status_raw = :raw, synced_at = now(), updated_at = now()"
+                " WHERE id = :id AND submission IN ('SENDING', 'UNKNOWN')"
+            ),
+            {"raw": f"{result.code or 'REFUSED'}: {result.reason}"[:128], "id": version_id},
+        )
 
     def _sync_templates(self, job: Job) -> None:
         """Records the provider's view of every template on the account. Nothing is
@@ -323,8 +294,8 @@ class OutboxWorker:
         with self._database.worker_transaction(job.tenant_id) as connection:
             row = _row(
                 connection,
-                "SELECT a.id, a.waba_id, a.phone_number_id, a.status FROM app.outbox_jobs j"
-                " JOIN app.whatsapp_accounts a"
+                "SELECT a.id, a.waba_id, a.phone_number_id, a.status, now() AS read_at"
+                " FROM app.outbox_jobs j JOIN app.whatsapp_accounts a"
                 " ON a.tenant_id = j.tenant_id AND a.id = j.account_id"
                 " WHERE j.id = :id",
                 id=job.id,
@@ -335,10 +306,15 @@ class OutboxWorker:
         found = self._adapter.list_templates(
             Account(row["waba_id"], row["phone_number_id"], row["status"])
         )
+        if isinstance(found, TemplateListFailed) and found.retryable:
+            raise Retry(found.reason)
         with self._database.worker_transaction(job.tenant_id) as connection:
-            for template in found:
-                _record_provider_template(connection, job.tenant_id, row["id"], template)
-            self._finish(connection, job, "DONE", str(len(found)) + " templates read")
+            if isinstance(found, TemplateListFailed):
+                self._finish(connection, job, "FAILED", found.reason[:256])
+                return
+            skipped = record_sync(connection, job.tenant_id, row["id"], found, row["read_at"])
+            summary = f"{len(found)} templates read, {skipped} skipped"
+            self._finish(connection, job, "DONE", summary)
 
     # Sending ------------------------------------------------------------------------
 

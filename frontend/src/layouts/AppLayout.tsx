@@ -39,7 +39,7 @@ export function AppLayout() {
         Lewati ke konten
       </a>
       <aside className="flex flex-wrap items-center gap-2 border-b border-line/40 bg-surface p-4 md:w-56 md:flex-col md:items-stretch md:border-r md:border-b-0">
-        <nav aria-label="Menu utama" className="flex flex-1 gap-1 md:flex-col">
+        <nav aria-label="Menu utama" className="flex flex-1 flex-wrap gap-1 md:flex-col">
           {LINKS.map(([to, text]) => (
             <NavLink
               key={to}
