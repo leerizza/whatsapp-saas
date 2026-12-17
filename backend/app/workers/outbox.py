@@ -33,10 +33,22 @@ from app.integrations.whatsapp.base import (
     MessagingAdapter,
     Recipient,
     Rejected,
+    TemplateDraft,
+    TemplateListFailed,
     TemplateMessage,
+    TemplateRefused,
+    TemplateSubmitted,
+    TemplateUnknown,
     Unknown,
 )
 from app.workers.inbound import StatusNotMatched, WebhookProcessor
+from app.workers.templates import (
+    abandon_submission,
+    live_version,
+    record_sync,
+    record_taken,
+    set_submission,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +103,8 @@ class OutboxWorker:
             "VALIDATE_ACCOUNT": self._validate_account,
             "SEND_MESSAGE": self._send_message,
             "PROCESS_WEBHOOK": self._process_webhook,
+            "SUBMIT_TEMPLATE": self._submit_template,
+            "SYNC_TEMPLATES": self._sync_templates,
         }
 
     # Claiming and finishing ---------------------------------------------------------
@@ -118,7 +132,8 @@ class OutboxWorker:
     def _reschedule(self, job: Job, reason: str) -> None:
         with self._database.worker_transaction(job.tenant_id) as connection:
             if job.attempts >= MAX_ATTEMPTS:
-                self._finish(connection, job, "FAILED", reason[:256])
+                if self._finish(connection, job, "FAILED", reason[:256]):
+                    abandon_submission(connection, job.id)
                 return
             connection.execute(
                 text(
@@ -184,6 +199,122 @@ class OutboxWorker:
             )
             # The reason explains a restriction to the operator, e.g. in `make send-test`.
             self._finish(connection, job, "DONE", check.reason and check.reason[:256])
+
+    # Templates ----------------------------------------------------------------------
+
+    def _submit_template(self, job: Job) -> None:
+        """Sends one draft version. SENDING is committed before the call, so a worker that
+        dies in between leaves an unknown outcome behind and not a second submission."""
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            row = _row(
+                connection,
+                "SELECT v.id AS version_id, v.status, v.submission, v.components, v.category,"
+                " t.id AS template_id, t.name, t.language, t.archived_at, a.waba_id,"
+                " a.phone_number_id, a.status AS account_status"
+                " FROM app.outbox_jobs j"
+                " JOIN app.template_versions v"
+                " ON v.tenant_id = j.tenant_id AND v.id = j.template_version_id"
+                " JOIN app.templates t ON t.tenant_id = v.tenant_id AND t.id = v.template_id"
+                " JOIN app.whatsapp_accounts a"
+                " ON a.tenant_id = t.tenant_id AND a.id = t.account_id"
+                " WHERE j.id = :id AND j.state = 'LEASED' AND j.attempts = :attempts"
+                " FOR UPDATE OF v, t",
+                id=job.id,
+                attempts=job.attempts,
+            )
+            if row is None:
+                return  # Another worker took this job over.
+            if row["submission"] == "SENDING":
+                set_submission(connection, row["version_id"], "UNKNOWN")
+                self._finish(connection, job, "DONE", "outcome unknown after an interruption")
+                return
+            if row["submission"] != "QUEUED" or row["archived_at"] is not None:
+                if row["submission"] == "QUEUED":
+                    set_submission(connection, row["version_id"], None)
+                self._finish(connection, job, "DONE", "nothing to submit")
+                return
+            if row["account_status"] != "CONNECTED":
+                # Never sent, so it is a plain draft that can be submitted again.
+                set_submission(connection, row["version_id"], None)
+                self._finish(connection, job, "DONE", "ACCOUNT_" + row["account_status"])
+                return
+            live = live_version(connection, row["template_id"])
+            set_submission(connection, row["version_id"], "SENDING")
+        account = Account(row["waba_id"], row["phone_number_id"], row["account_status"])
+        draft = TemplateDraft(
+            name=row["name"],
+            language=row["language"],
+            category=row["category"],
+            components=list(row["components"]),
+            provider_template_id=None if live is None else live["provider_template_id"],
+            category_changed=live is None or live["category"] != row["category"],
+        )
+        result = self._adapter.submit_template(account, draft)
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            if isinstance(result, TemplateSubmitted):
+                record_taken(
+                    connection,
+                    row["template_id"],
+                    row["version_id"],
+                    result.provider_template_id,
+                    result.status,
+                    result.provider_status_raw,
+                )
+                self._finish(connection, job, "DONE")
+                return
+            if isinstance(result, TemplateUnknown):
+                set_submission(connection, row["version_id"], "UNKNOWN")
+                self._finish(connection, job, "DONE", "outcome unknown: " + result.reason[:200])
+                return
+            if not result.retryable:
+                if result.verdict:
+                    self._record_refusal(connection, row["version_id"], result)
+                else:
+                    set_submission(connection, row["version_id"], None)
+                self._finish(connection, job, "DONE", result.reason[:256])
+                return
+            set_submission(connection, row["version_id"], "QUEUED")
+        raise Retry(result.reason)
+
+    @staticmethod
+    def _record_refusal(connection: Connection, version_id: UUID, result: TemplateRefused) -> None:
+        """A refusal of this wording. The version the provider already has is unaffected."""
+        connection.execute(
+            text(
+                "UPDATE app.template_versions SET status = 'REJECTED', submission = NULL,"
+                " provider_status_raw = :raw, synced_at = now(), updated_at = now()"
+                " WHERE id = :id AND submission IN ('SENDING', 'UNKNOWN')"
+            ),
+            {"raw": f"{result.code or 'REFUSED'}: {result.reason}"[:128], "id": version_id},
+        )
+
+    def _sync_templates(self, job: Job) -> None:
+        """Records the provider's view of every template on the account. Nothing is
+        deleted: one the provider no longer lists keeps its last known state."""
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            row = _row(
+                connection,
+                "SELECT a.id, a.waba_id, a.phone_number_id, a.status, now() AS read_at"
+                " FROM app.outbox_jobs j JOIN app.whatsapp_accounts a"
+                " ON a.tenant_id = j.tenant_id AND a.id = j.account_id"
+                " WHERE j.id = :id",
+                id=job.id,
+            )
+            if row is None or row["status"] == "DISCONNECTED":
+                self._finish(connection, job, "DONE")
+                return
+        found = self._adapter.list_templates(
+            Account(row["waba_id"], row["phone_number_id"], row["status"])
+        )
+        if isinstance(found, TemplateListFailed) and found.retryable:
+            raise Retry(found.reason)
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            if isinstance(found, TemplateListFailed):
+                self._finish(connection, job, "FAILED", found.reason[:256])
+                return
+            skipped = record_sync(connection, job.tenant_id, row["id"], found, row["read_at"])
+            summary = f"{len(found)} templates read, {skipped} skipped"
+            self._finish(connection, job, "DONE", summary)
 
     # Sending ------------------------------------------------------------------------
 

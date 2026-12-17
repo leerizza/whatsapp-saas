@@ -13,9 +13,16 @@ from app.integrations.whatsapp.base import (
     Account,
     AccountCheck,
     AccountStatus,
+    ListResult,
+    ProviderTemplate,
     Rejected,
     SendResult,
+    SubmitResult,
+    TemplateDraft,
     TemplateMessage,
+    TemplateRefused,
+    TemplateStatus,
+    TemplateSubmitted,
     Unknown,
     refuse_unless_sendable,
 )
@@ -25,16 +32,25 @@ Outcome = Literal["ACCEPT", "REJECT", "RATE_LIMIT", "TIMEOUT"]
 
 @dataclass
 class MockScenario:
-    """Outcome per recipient (phone or user ID) and account status per phone number ID."""
+    """Outcome per recipient (phone or user ID) and account status per phone number ID.
+
+    `template_status` is what a submitted template becomes, by name; the default is the
+    PENDING that a real provider answers with. `refuse_templates` holds names the provider
+    rejects outright. `provider_templates` is what a sync finds, by phone number ID.
+    """
 
     outcomes: dict[str, Outcome] = field(default_factory=dict)
     account_status: dict[str, AccountStatus] = field(default_factory=dict)
+    template_status: dict[str, TemplateStatus] = field(default_factory=dict)
+    refuse_templates: dict[str, str] = field(default_factory=dict)
+    provider_templates: dict[str, list[ProviderTemplate]] = field(default_factory=dict)
 
 
 @dataclass
 class MockAdapter:
     scenario: MockScenario = field(default_factory=MockScenario)
     sent: list[TemplateMessage] = field(default_factory=list)
+    submitted: list[TemplateDraft] = field(default_factory=list)
     mode: Literal["MOCK", "META_TEST"] = "MOCK"
 
     def validate_account(self, account: Account) -> AccountCheck:
@@ -58,3 +74,25 @@ class MockAdapter:
         # The same message always gets the same ID, so replays are recognisable.
         digest = hashlib.sha256(message.message_id.encode()).hexdigest()[:32]
         return Accepted(provider_message_id=f"wamid.MOCK.{digest}")
+
+    def submit_template(self, account: Account, draft: TemplateDraft) -> SubmitResult:
+        refused = refuse_unless_sendable(account)
+        if refused:
+            return TemplateRefused(
+                reason=refused.reason, retryable=False, code="ACCOUNT", verdict=False
+            )
+        reason = self.scenario.refuse_templates.get(draft.name)
+        if reason is not None:
+            return TemplateRefused(reason=reason, retryable=False, code="MOCK")
+        self.submitted.append(draft)
+        status = self.scenario.template_status.get(draft.name, "PENDING")
+        digest = hashlib.sha256(f"{draft.name}:{draft.language}".encode()).hexdigest()[:24]
+        return TemplateSubmitted(
+            # An edit keeps the ID, as it does at the real provider.
+            provider_template_id=draft.provider_template_id or f"mock-tpl-{digest}",
+            status=status,
+            provider_status_raw=f"MOCK_{status}",
+        )
+
+    def list_templates(self, account: Account) -> ListResult:
+        return list(self.scenario.provider_templates.get(account.phone_number_id, []))

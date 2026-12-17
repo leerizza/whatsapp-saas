@@ -5,7 +5,9 @@ reach Meta or a real recipient."""
 import json
 import socket
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from typing import Any
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -15,10 +17,17 @@ from app.integrations.whatsapp import build_adapter
 from app.integrations.whatsapp.base import (
     Accepted,
     Account,
+    ProviderTemplate,
     Recipient,
     Rejected,
+    TemplateDraft,
+    TemplateListFailed,
     TemplateMessage,
+    TemplateRefused,
+    TemplateSubmitted,
+    TemplateUnknown,
     Unknown,
+    normalize_template_status,
 )
 from app.integrations.whatsapp.meta_test import MetaTestAdapter, MetaTestConfig
 from app.integrations.whatsapp.mock import MockAdapter, MockScenario
@@ -242,3 +251,218 @@ def test_meta_test_validates_only_the_configured_account() -> None:
     assert adapter.validate_account(other).status == "ERROR"
     failing = meta_adapter(lambda _: httpx.ConnectError("down"))
     assert failing.validate_account(ACCOUNT).status == "ERROR"
+
+
+# Templates (FR-07) ----------------------------------------------------------------
+
+DRAFT = TemplateDraft(
+    name="pengingat_janji",
+    language="id",
+    category="UTILITY",
+    components=[{"type": "BODY", "text": "Halo {{1}}"}],
+)
+
+
+def test_an_unknown_provider_status_is_never_approved() -> None:
+    """Failing closed for a template means it cannot be sent, not that it is approved."""
+    assert normalize_template_status("APPROVED") == "APPROVED"
+    assert normalize_template_status("in_appeal") == "PENDING"
+    for raw in ("PENDING_DELETION", "DELETED", "SOMETHING_NEW", ""):
+        assert normalize_template_status(raw) == "DISABLED", raw
+
+
+def test_mock_submit_is_pending_deterministic_and_offline(no_network: list[str]) -> None:
+    adapter = MockAdapter()
+    first = adapter.submit_template(ACCOUNT, DRAFT)
+    second = adapter.submit_template(ACCOUNT, DRAFT)
+    assert isinstance(first, TemplateSubmitted) and isinstance(second, TemplateSubmitted)
+    # A submission is never an approval, and the same draft always gets the same ID.
+    assert first.status == "PENDING"
+    assert first.provider_template_id == second.provider_template_id
+    assert adapter.submitted == [DRAFT, DRAFT]
+    assert not no_network
+
+
+def test_mock_submit_follows_the_scenario_and_refuses_an_unsendable_account() -> None:
+    scenario = MockScenario(
+        template_status={"pengingat_janji": "APPROVED"},
+        refuse_templates={"promo_akhir_tahun": "wording not allowed"},
+    )
+    adapter = MockAdapter(scenario)
+    approved = adapter.submit_template(ACCOUNT, DRAFT)
+    assert isinstance(approved, TemplateSubmitted) and approved.status == "APPROVED"
+
+    refused = adapter.submit_template(
+        ACCOUNT,
+        TemplateDraft(name="promo_akhir_tahun", language="id", category="MARKETING"),
+    )
+    assert isinstance(refused, TemplateRefused) and not refused.retryable
+
+    restricted = Account(waba_id="waba-test", phone_number_id="pn-test", status="RESTRICTED")
+    blocked = adapter.submit_template(restricted, DRAFT)
+    assert isinstance(blocked, TemplateRefused) and blocked.code == "ACCOUNT"
+    # The refused drafts never reached the provider.
+    assert [draft.name for draft in adapter.submitted] == ["pengingat_janji"]
+
+
+def test_mock_lists_the_templates_of_its_scenario() -> None:
+    found = ProviderTemplate(
+        provider_template_id="mock-tpl-1",
+        name="pengingat_janji",
+        language="id",
+        category="UTILITY",
+        status="APPROVED",
+        provider_status_raw="MOCK_APPROVED",
+    )
+    adapter = MockAdapter(MockScenario(provider_templates={"pn-test": [found]}))
+    assert adapter.list_templates(ACCOUNT) == [found]
+    other = Account(waba_id="waba-test", phone_number_id="pn-other", status="CONNECTED")
+    assert adapter.list_templates(other) == []
+
+
+def test_meta_test_submits_only_on_the_test_waba() -> None:
+    calls: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={"id": "123456", "status": "PENDING"})
+
+    adapter = meta_adapter(record)
+    taken = adapter.submit_template(ACCOUNT, DRAFT)
+    assert isinstance(taken, TemplateSubmitted)
+    assert (taken.provider_template_id, taken.status) == ("123456", "PENDING")
+    assert calls[0].url.path.endswith("/waba-test/message_templates")
+    assert json.loads(calls[0].content)["name"] == "pengingat_janji"
+
+    other = Account(waba_id="waba-other", phone_number_id="pn-other", status="CONNECTED")
+    refused = adapter.submit_template(other, DRAFT)
+    assert isinstance(refused, TemplateRefused) and refused.code == "TEST"
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(200, json={"status": "PENDING"}),
+        httpx.Response(500, text="boom"),
+        httpx.Response(302, headers={"location": "https://example.com"}),
+        httpx.ReadTimeout("slow"),
+    ],
+)
+def test_meta_test_unconfirmed_submission_is_unknown(answer: Any) -> None:
+    result = meta_adapter(lambda _: answer).submit_template(ACCOUNT, DRAFT)
+    assert isinstance(result, TemplateUnknown)
+
+
+def test_meta_test_refusals_say_whether_they_are_about_the_wording() -> None:
+    for status, verdict in ((400, True), (401, False), (403, False)):
+        answer = httpx.Response(status, json={"error": {"code": 100}})
+        result = meta_adapter(MagicMock(return_value=answer)).submit_template(ACCOUNT, DRAFT)
+        assert isinstance(result, TemplateRefused)
+        assert (result.retryable, result.verdict) == (False, verdict)
+
+
+def test_meta_test_edits_an_existing_template_by_its_id() -> None:
+    calls: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={"success": True})
+
+    adapter = meta_adapter(record)
+    same = replace(DRAFT, provider_template_id="123456", category_changed=False)
+    taken = adapter.submit_template(ACCOUNT, same)
+    assert taken == TemplateSubmitted("123456", "PENDING", "PENDING")
+    assert calls[0].url.path == "/v99.0/123456"
+    assert json.loads(calls[0].content) == {"components": DRAFT.components}
+    adapter.submit_template(ACCOUNT, replace(same, category_changed=True))
+    assert json.loads(calls[1].content)["category"] == DRAFT.category
+
+    odd = adapter.submit_template(ACCOUNT, replace(same, provider_template_id="../other"))
+    assert isinstance(odd, TemplateRefused) and not odd.verdict
+    assert len(calls) == 2
+
+
+def test_meta_test_submission_rate_limit_is_retryable() -> None:
+    adapter = meta_adapter(lambda _: httpx.Response(429, json={"error": {"code": 80007}}))
+    result = adapter.submit_template(ACCOUNT, DRAFT)
+    assert isinstance(result, TemplateRefused)
+    assert (result.retryable, result.code) == (True, "80007")
+
+
+def test_meta_test_sync_reads_what_it_understands_and_skips_the_rest() -> None:
+    body = {
+        "data": [
+            {
+                "id": "1",
+                "name": "pengingat_janji",
+                "language": "id",
+                "category": "UTILITY",
+                "status": "APPROVED",
+                "components": [{"type": "BODY", "text": "Halo"}],
+            },
+            {"id": "2", "name": "tanpa_status", "language": "id"},
+            {
+                "id": "3",
+                "name": "aneh",
+                "language": "id",
+                "category": "UTILITY",
+                "status": "SOMETHING_NEW",
+            },
+        ]
+    }
+    adapter = meta_adapter(lambda _: httpx.Response(200, json=body))
+    found = adapter.list_templates(ACCOUNT)
+    assert isinstance(found, list)
+    assert [(item.name, item.status) for item in found] == [
+        ("pengingat_janji", "APPROVED"),
+        ("aneh", "DISABLED"),
+    ]
+    assert found[0].components == [{"type": "BODY", "text": "Halo"}]
+
+
+def test_meta_test_sync_reads_every_page_by_cursor() -> None:
+    calls: list[httpx.Request] = []
+
+    def entry(number: int) -> dict[str, str]:
+        return {
+            "id": str(number),
+            "name": f"t_{number}",
+            "language": "id",
+            "category": "UTILITY",
+            "status": "APPROVED",
+        }
+
+    def pages(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if "after" in request.url.params:
+            return httpx.Response(200, json={"data": [entry(2)], "paging": {"cursors": {}}})
+        paging = {"cursors": {"after": "CURSOR"}, "next": "https://evil.example/steal"}
+        return httpx.Response(200, json={"data": [entry(1)], "paging": paging})
+
+    found = meta_adapter(pages).list_templates(ACCOUNT)
+    assert isinstance(found, list) and [item.name for item in found] == ["t_1", "t_2"]
+    assert {call.url.host for call in calls} == {"graph.facebook.com"}
+    assert calls[1].url.params["after"] == "CURSOR"
+
+
+@pytest.mark.parametrize(
+    ("answer", "retryable"),
+    [
+        (httpx.Response(500, text="boom"), True),
+        (httpx.Response(429, json={}), True),
+        (httpx.Response(401, json={"error": {"code": 190}}), False),
+        (httpx.Response(200, text="not json"), True),
+        (httpx.Response(200, json={"data": [], "paging": {"next": "https://x"}}), True),
+        (httpx.ConnectError("down"), True),
+    ],
+)
+def test_meta_test_sync_reports_a_failure(answer: Any, retryable: bool) -> None:
+    """An unread list must not look like an account without templates."""
+    result = meta_adapter(lambda _: answer).list_templates(ACCOUNT)
+    assert isinstance(result, TemplateListFailed) and result.retryable == retryable
+
+
+def test_meta_test_submission_that_never_left_is_retryable() -> None:
+    result = meta_adapter(lambda _: httpx.ConnectError("down")).submit_template(ACCOUNT, DRAFT)
+    assert isinstance(result, TemplateRefused) and result.retryable

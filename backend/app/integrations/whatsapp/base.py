@@ -9,6 +9,9 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
 AccountStatus = Literal["PENDING", "CONNECTED", "DISCONNECTED", "RESTRICTED", "ERROR"]
+TemplateStatus = Literal[
+    "DRAFT", "PENDING", "APPROVED", "REJECTED", "PAUSED", "DISABLED", "ARCHIVED"
+]
 
 
 @dataclass(frozen=True)
@@ -73,12 +76,98 @@ class AccountCheck:
     reason: str | None = None
 
 
+@dataclass(frozen=True)
+class TemplateDraft:
+    """A template as we hold it before the provider has seen this version."""
+
+    name: str
+    language: str
+    category: str
+    components: list[dict[str, Any]] = field(default_factory=list)
+    # Set when the provider already has this name and language: the draft edits it.
+    provider_template_id: str | None = None
+    category_changed: bool = True
+
+
+@dataclass(frozen=True)
+class ProviderTemplate:
+    """One template as the provider reports it. `status` is already normalized; `category`
+    is the provider's own word and may be one we do not know."""
+
+    provider_template_id: str
+    name: str
+    language: str
+    category: str
+    status: TemplateStatus
+    provider_status_raw: str
+    components: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class TemplateSubmitted:
+    """The provider took the version. It is not approved until it says so."""
+
+    provider_template_id: str
+    status: TemplateStatus
+    provider_status_raw: str
+
+
+@dataclass(frozen=True)
+class TemplateRefused:
+    """The provider definitely did not take the version. `verdict` is False when that says
+    nothing about the wording, such as an expired token, so the draft stays a draft."""
+
+    reason: str
+    retryable: bool
+    code: str | None = None
+    verdict: bool = True
+
+
+@dataclass(frozen=True)
+class TemplateUnknown:
+    """The request may have been taken. Never sent again automatically; a sync settles it."""
+
+    reason: str
+
+
+@dataclass(frozen=True)
+class TemplateListFailed:
+    """The list could not be read completely, so nothing may be concluded from it."""
+
+    reason: str
+    retryable: bool
+
+
+SubmitResult = TemplateSubmitted | TemplateRefused | TemplateUnknown
+ListResult = list[ProviderTemplate] | TemplateListFailed
+
+# Only these provider statuses are understood. Anything else is not sendable, which is
+# what failing closed means for a template (TDD section 5).
+_KNOWN_STATUSES: dict[str, TemplateStatus] = {
+    "APPROVED": "APPROVED",
+    "PENDING": "PENDING",
+    "IN_APPEAL": "PENDING",
+    "REJECTED": "REJECTED",
+    "PAUSED": "PAUSED",
+    "DISABLED": "DISABLED",
+}
+
+
+def normalize_template_status(raw: str) -> TemplateStatus:
+    """Maps a provider status to ours. An unknown one becomes DISABLED, never APPROVED."""
+    return _KNOWN_STATUSES.get(raw.strip().upper(), "DISABLED")
+
+
 class MessagingAdapter(Protocol):
     mode: Literal["MOCK", "META_TEST"]
 
     def validate_account(self, account: Account) -> AccountCheck: ...
 
     def send_template(self, account: Account, message: TemplateMessage) -> SendResult: ...
+
+    def submit_template(self, account: Account, draft: TemplateDraft) -> SubmitResult: ...
+
+    def list_templates(self, account: Account) -> ListResult: ...
 
 
 def refuse_unless_sendable(account: Account) -> Rejected | None:

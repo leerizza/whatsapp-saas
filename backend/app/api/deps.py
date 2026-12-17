@@ -8,6 +8,7 @@ from app.core.errors import ApiError, unauthenticated
 from app.core.security import Principal, TokenVerifier
 from app.services.accounts import AccountService
 from app.services.contacts import ContactService
+from app.services.templates import TemplateService
 from app.services.workspaces import WorkspaceService
 
 _bearer = HTTPBearer(auto_error=False)
@@ -53,6 +54,11 @@ def get_contact_service(request: Request) -> ContactService:
     return service
 
 
+def get_template_service(request: Request) -> TemplateService:
+    service: TemplateService = request.app.state.templates
+    return service
+
+
 def get_service(request: Request) -> WorkspaceService:
     service: WorkspaceService = request.app.state.workspaces
     return service
@@ -64,6 +70,7 @@ Workspaces = Annotated[WorkspaceService, Depends(get_service)]
 SelectedWorkspace = Annotated[UUID, Depends(get_selected_workspace)]
 Accounts = Annotated[AccountService, Depends(get_account_service)]
 Contacts = Annotated[ContactService, Depends(get_contact_service)]
+Templates = Annotated[TemplateService, Depends(get_template_service)]
 IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)]
 """The revision a read returned. An edit that carries a stale one changes nothing (D18)."""
 IfMatch = Annotated[str, Header(alias="If-Match", min_length=1, max_length=128)]

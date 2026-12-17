@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import DBAPIError
@@ -18,7 +19,7 @@ from app.core.security import Principal
 from app.db.session import Database
 from app.schemas.workspaces import MemberInput
 from app.services.workspaces import WorkspaceService
-from tests.integration.conftest import World, person
+from tests.integration.conftest import Urls, World, alembic, person
 
 DENIED = "42501"
 FOREIGN_KEY = "23503"
@@ -118,8 +119,8 @@ def add_template_version(
     with database.transaction(actor, tenant_id) as connection:
         template = scalar(
             connection,
-            "INSERT INTO app.templates (tenant_id, account_id, name, language, category)"
-            " VALUES (:tenant, :account, :name, 'id', 'UTILITY') RETURNING id",
+            "INSERT INTO app.templates (tenant_id, account_id, name, language)"
+            " VALUES (:tenant, :account, :name, 'id') RETURNING id",
             tenant=tenant_id,
             account=account_id,
             name=f"pengingat_{uuid4().hex[:8]}",
@@ -127,8 +128,8 @@ def add_template_version(
         version: UUID = scalar(
             connection,
             "INSERT INTO app.template_versions"
-            " (tenant_id, template_id, version, components)"
-            " VALUES (:tenant, :template, 1, CAST('[]' AS jsonb)) RETURNING id",
+            " (tenant_id, template_id, version, components, category)"
+            " VALUES (:tenant, :template, 1, CAST('[]' AS jsonb), 'UTILITY') RETURNING id",
             tenant=tenant_id,
             template=template,
         )
@@ -365,8 +366,8 @@ def test_templates_follow_the_provider_naming_rules(database: Database, world: W
             connection.execute(
                 text(
                     "INSERT INTO app.templates"
-                    " (tenant_id, account_id, name, language, category)"
-                    " VALUES (:tenant, :account, :name, :language, 'UTILITY')"
+                    " (tenant_id, account_id, name, language)"
+                    " VALUES (:tenant, :account, :name, :language)"
                 ),
                 {
                     "tenant": world.ani_tenant,
@@ -400,6 +401,56 @@ def test_a_submitted_version_carries_the_provider_id(database: Database, world: 
                 {"id": version},
             ).rowcount
             == 1
+        )
+
+
+def test_a_refused_version_needs_no_provider_id(database: Database, world: World) -> None:
+    """A refusal is the provider's verdict on this wording and carries no ID (0004)."""
+    account = add_account(database, world.ani, world.ani_tenant)
+    version = add_template_version(database, world.ani, world.ani_tenant, account)
+    with database.transaction(world.ani, world.ani_tenant) as connection:
+        assert (
+            connection.execute(
+                text(
+                    "UPDATE app.template_versions SET status = 'REJECTED',"
+                    " provider_status_raw = 'MOCK: wording not allowed' WHERE id = :id"
+                ),
+                {"id": version},
+            ).rowcount
+            == 1
+        )
+
+
+def test_the_endpoints_may_rewrite_a_draft_and_record_a_sync(
+    database: Database, world: World
+) -> None:
+    """The column grants 0004 widened: a draft's wording, and what a sync discovers."""
+    account = add_account(database, world.ani, world.ani_tenant)
+    version = add_template_version(database, world.ani, world.ani_tenant, account)
+    with database.transaction(world.ani, world.ani_tenant) as connection:
+        assert (
+            connection.execute(
+                text(
+                    "UPDATE app.template_versions SET components = CAST('[]' AS jsonb),"
+                    " updated_at = now() WHERE id = :id"
+                ),
+                {"id": version},
+            ).rowcount
+            == 1
+        )
+        template = scalar(
+            connection,
+            "SELECT template_id FROM app.template_versions WHERE id = :id",
+            id=version,
+        )
+        connection.execute(
+            text(
+                "INSERT INTO app.template_versions (tenant_id, template_id, version, components,"
+                " category, status, provider_template_id, provider_status_raw, synced_at)"
+                " VALUES (:tenant, :template, 2, CAST('[]' AS jsonb), 'UTILITY', 'APPROVED',"
+                " 'prov-1', 'APPROVED', now())"
+            ),
+            {"tenant": world.ani_tenant, "template": template},
         )
 
 
@@ -489,3 +540,45 @@ def test_the_worker_reaches_import_and_template_rows_in_its_own_tenant(
             ).rowcount
             == 0
         )
+
+
+def test_only_a_draft_can_be_waiting_for_the_provider(database: Database, world: World) -> None:
+    account = add_account(database, world.ani, world.ani_tenant)
+    version = add_template_version(database, world.ani, world.ani_tenant, account)
+    for change in (
+        "submission = 'SOMETHING'",
+        "submission = 'SENDING', status = 'PENDING', provider_template_id = 'p'",
+    ):
+        with (
+            pytest.raises(DBAPIError) as error,
+            database.transaction(world.ani, world.ani_tenant) as connection,
+        ):
+            connection.execute(
+                text(f"UPDATE app.template_versions SET {change} WHERE id = :id"),  # noqa: S608
+                {"id": version},
+            )
+        assert sqlstate(error) == CHECK, change
+
+
+def test_0005_keeps_the_category_in_both_directions(
+    database: Database, world: World, urls: Urls, admin: psycopg.Connection
+) -> None:
+    account = add_account(database, world.ani, world.ani_tenant)
+    version = add_template_version(database, world.ani, world.ani_tenant, account)
+    admin.execute(
+        "UPDATE app.template_versions SET category = 'MARKETING' WHERE id = %s", (version,)
+    )
+    database.dispose()
+    alembic(urls, "downgrade", "0004")
+    try:
+        old = admin.execute(
+            "SELECT t.category FROM app.templates t JOIN app.template_versions v"
+            " ON v.template_id = t.id WHERE v.id = %s",
+            (version,),
+        ).fetchone()
+    finally:
+        alembic(urls, "upgrade", "head")
+    new = admin.execute(
+        "SELECT category, submission FROM app.template_versions WHERE id = %s", (version,)
+    ).fetchone()
+    assert (old, new) == (("MARKETING",), ("MARKETING", None))
