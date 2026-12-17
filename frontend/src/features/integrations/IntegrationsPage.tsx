@@ -2,7 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Button, Card, Field, Status } from '../../components/ui';
-import { api, messageOf, unwrap, type Schemas } from '../../lib/api';
+import { api, messageOf, unwrap, workspaceHeader, type Schemas } from '../../lib/api';
 import { text } from '../auth/useSubmit';
 import { meQuery, ROLE_NAMES, selectedWorkspace, workspaceQuery } from '../workspaces/queries';
 import {
@@ -10,7 +10,6 @@ import {
   accountsQuery,
   formatMoment,
   WEBHOOK_STATUS,
-  workspaceHeader,
   type Account,
 } from './queries';
 

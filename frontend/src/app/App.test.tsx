@@ -282,3 +282,260 @@ test('operators read accounts but cannot change them; viewers see none', async (
   expect(await screen.findByText(/Peran Anda: Pengamat/)).toBeVisible();
   expect(requests.some((request) => request.url.includes('/whatsapp/'))).toBe(false);
 });
+
+// Contacts and templates (Sprint 2) ----------------------------------------------
+
+const CONTACT_ID = '6f1c5f0e-3f55-4c36-9d4c-0d7d6f7f1a10';
+const GROUP_ID = '6f1c5f0e-3f55-4c36-9d4c-0d7d6f7f1a11';
+const TEMPLATE_ID = '6f1c5f0e-3f55-4c36-9d4c-0d7d6f7f1a12';
+
+const contact: Schemas['Contact'] = {
+  id: CONTACT_ID,
+  full_name: 'Siti Sintetis',
+  phone_number: '+6281200000001',
+  external_reference: null,
+  email: null,
+  status: 'ACTIVE',
+  custom_attributes: {},
+  tags: ['langganan'],
+  consent_status: 'UNKNOWN',
+  updated_at: '2026-12-15T05:00:00Z',
+};
+
+const template: Schemas['Template'] = {
+  id: TEMPLATE_ID,
+  account_id: ACCOUNT_ID,
+  name: 'pengingat_janji',
+  language: 'id',
+  category: 'UTILITY',
+  components: [{ type: 'BODY', text: 'Halo, janji Anda besok.' }],
+  version_id: GROUP_ID,
+  version: 1,
+  status: 'DRAFT',
+};
+
+function withContacts(...items: Schemas['Contact'][]) {
+  localStorage.setItem('workspace-id', ID);
+  routes['GET /api/v1/contacts'] = () => [200, page(...items)];
+  routes['GET /api/v1/contact-groups'] = () => [200, page()];
+}
+
+function withTemplates(...items: Schemas['Template'][]) {
+  localStorage.setItem('workspace-id', ID);
+  routes['GET /api/v1/templates'] = () => [200, page(...items)];
+  routes['GET /api/v1/whatsapp/accounts'] = () => [200, page({ ...account, status: 'CONNECTED' })];
+}
+
+/** The newest matching request, so a filter change is read rather than the first load. */
+function queryOf(method: string, path: string) {
+  const found = requests.findLast(
+    (request) => request.method === method && new URL(request.url).pathname === path,
+  );
+  return found ? new URL(found.url).searchParams : null;
+}
+
+test('the contact list shows consent in words and filters by it', async () => {
+  withContacts(contact);
+  const { container } = open('/contacts');
+  expect(await screen.findByText('Belum ada persetujuan')).toBeVisible();
+  expect(screen.getByText(/Menambahkan kontak tidak berarti pelanggan setuju/)).toBeVisible();
+  await expectAccessible(container);
+
+  await userEvent.selectOptions(screen.getByLabelText('Persetujuan'), 'GRANTED');
+  await waitFor(() => {
+    expect(queryOf('GET', '/api/v1/contacts')?.get('consent')).toBe('GRANTED');
+  });
+});
+
+test('creating a contact carries an idempotency key', async () => {
+  withContacts();
+  routes['POST /api/v1/contacts'] = () => [201, contact];
+  open('/contacts');
+  await userEvent.click(await screen.findByRole('button', { name: 'Tambah kontak' }));
+  await userEvent.type(screen.getByLabelText('Nama lengkap'), 'Siti Sintetis');
+  await userEvent.type(screen.getByLabelText('Nomor WhatsApp'), '+6281200000001');
+  await userEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+  await waitFor(() => {
+    const sent = requests.find((request) => request.method === 'POST');
+    expect(sent?.headers.get('Idempotency-Key')).toBeTruthy();
+  });
+});
+
+test('editing a contact sends back the revision it read', async () => {
+  withContacts(contact);
+  const newer = { ...contact, tags: ['langganan', 'vip'] };
+  routes[`GET /api/v1/contacts/${CONTACT_ID}`] = () => [200, newer];
+  routes[`PATCH /api/v1/contacts/${CONTACT_ID}`] = () => [200, contact];
+  // The ETag travels in a header, so the stubbed response sets one.
+  const original = globalThis.fetch;
+  vi.stubGlobal('fetch', async (request: Request) => {
+    const response = await original(request);
+    if (new URL(request.url).pathname === `/api/v1/contacts/${CONTACT_ID}`) {
+      return new Response(await response.clone().text(), {
+        status: response.status,
+        headers: { 'Content-Type': 'application/json', ETag: '"revisi-1"' },
+      });
+    }
+    return response;
+  });
+
+  open('/contacts');
+  await userEvent.click(await screen.findByRole('button', { name: 'Ubah' }));
+  // The list is older than the contact: the form shows what belongs to the revision.
+  expect(await screen.findByLabelText('Label')).toHaveValue('langganan, vip');
+  await userEvent.clear(screen.getByLabelText('Nama lengkap'));
+  await userEvent.type(screen.getByLabelText('Nama lengkap'), 'Siti Baru');
+  await userEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+  await waitFor(() => {
+    const sent = requests.find((request) => request.method === 'PATCH');
+    expect(sent?.headers.get('If-Match')).toBe('"revisi-1"');
+  });
+});
+
+test('an operator records an opt-out but sees no grant form or history', async () => {
+  withContacts(contact);
+  routes[`GET /api/v1/workspaces/${ID}`] = () => [200, { ...workspace, role: 'OPERATOR' }];
+  routes[`POST /api/v1/contacts/${CONTACT_ID}/opt-out`] = () => [
+    201,
+    { id: ID, status: 'REVOKED' },
+  ];
+  open('/contacts');
+  await userEvent.click(await screen.findByRole('button', { name: 'Persetujuan' }));
+  expect(screen.queryByRole('button', { name: 'Catat persetujuan' })).toBeNull();
+  expect(
+    screen.getByText(/Riwayat persetujuan hanya dapat dibaca pemilik dan admin/),
+  ).toBeVisible();
+  expect(requests.some((request) => request.url.includes('/consent'))).toBe(false);
+
+  await userEvent.type(screen.getByLabelText('Sumber'), 'telepon');
+  await userEvent.click(screen.getByRole('button', { name: 'Catat penolakan' }));
+  await waitFor(() => {
+    expect(requests.some((request) => request.url.includes('/opt-out'))).toBe(true);
+  });
+});
+
+test('viewers are told their role and no contact is requested', async () => {
+  withContacts(contact);
+  routes[`GET /api/v1/workspaces/${ID}`] = () => [200, { ...workspace, role: 'VIEWER' }];
+  open('/contacts');
+  expect(await screen.findByText(/Peran Anda: Pengamat/)).toBeVisible();
+  expect(requests.some((request) => request.url.includes('/api/v1/contacts'))).toBe(false);
+});
+
+test('a draft template can be sent for review and says what that means', async () => {
+  withTemplates(template);
+  routes[`POST /api/v1/templates/${TEMPLATE_ID}/submit`] = () => [
+    202,
+    { id: ID, status: 'QUEUED' },
+  ];
+  const { container } = open('/templates');
+  expect(await screen.findByText('Draf, belum dikirim ke penyedia')).toBeVisible();
+  await expectAccessible(container);
+
+  await userEvent.click(screen.getByRole('button', { name: 'Kirim ke penyedia' }));
+  expect(
+    screen.getByText(/Persetujuan adalah keputusan penyedia, bukan hasil langsung/),
+  ).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Kirim' }));
+  await waitFor(() => {
+    const sent = requests.find((request) => request.url.includes('/submit'));
+    expect(sent?.headers.get('Idempotency-Key')).toBeTruthy();
+  });
+});
+
+test('an approved template cannot be sent again and shows its wording', async () => {
+  withTemplates({ ...template, status: 'APPROVED', version: 2 });
+  open('/templates');
+  expect(await screen.findByText('Disetujui')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Kirim ke penyedia' })).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: 'Lihat' }));
+  expect(screen.getByText('Halo, janji Anda besok.')).toBeVisible();
+});
+
+test('syncing templates names the account and operators cannot start it', async () => {
+  withTemplates(template);
+  routes['POST /api/v1/templates/sync'] = () => [202, { id: ID, status: 'QUEUED' }];
+  const view = open('/templates');
+  await userEvent.click(await screen.findByRole('button', { name: 'Selaraskan' }));
+  await waitFor(() => {
+    expect(requests.some((request) => request.url.endsWith('/templates/sync'))).toBe(true);
+  });
+  view.unmount();
+
+  requests = [];
+  routes[`GET /api/v1/workspaces/${ID}`] = () => [200, { ...workspace, role: 'OPERATOR' }];
+  open('/templates');
+  expect(await screen.findByText('Draf, belum dikirim ke penyedia')).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: /Selaraskan|Buat template|Kirim ke penyedia/ }),
+  ).toBeNull();
+});
+
+const failure = (code: string) => ({ code, message: 'x', correlation_id: ID, details: {} });
+
+test('a refused form says why instead of blaming the connection', async () => {
+  withContacts();
+  routes['POST /api/v1/contacts'] = () => [409, failure('CONTACT_EXISTS')];
+  open('/contacts');
+  await userEvent.click(await screen.findByRole('button', { name: 'Tambah kontak' }));
+  await userEvent.type(screen.getByLabelText('Nama lengkap'), 'Siti Sintetis');
+  await userEvent.type(screen.getByLabelText('Nomor WhatsApp'), '+6281200000001');
+  await userEvent.click(screen.getByRole('button', { name: 'Simpan' }));
+  expect(await screen.findByText(/sudah dipakai kontak lain/)).toBeVisible();
+});
+
+test('editing the wording keeps the other parts of a template', async () => {
+  const header = { type: 'HEADER', format: 'TEXT', text: 'Toko' };
+  const buttons = { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Ya' }] };
+  const body = { type: 'BODY', text: 'Halo {{1}}', example: { body_text: [['Siti']] } };
+  withTemplates({ ...template, status: 'APPROVED', components: [header, body, buttons] });
+  let sent: Promise<unknown> | undefined;
+  routes[`PATCH /api/v1/templates/${TEMPLATE_ID}`] = (request) => {
+    sent = request.json();
+    return [200, template];
+  };
+  open('/templates');
+  await userEvent.click(await screen.findByRole('button', { name: 'Ubah' }));
+  expect(screen.getByText(/Header, footer dan tombol yang sudah ada/)).toBeVisible();
+  await userEvent.type(screen.getByLabelText('Isi pesan'), ' baru');
+  await userEvent.click(screen.getByRole('button', { name: 'Simpan draf' }));
+  await waitFor(() => {
+    expect(sent).toBeDefined();
+  });
+  expect(await sent).toMatchObject({
+    components: [header, { ...body, text: 'Halo {{1}} baru' }, buttons],
+  });
+});
+
+test('a submitted version is locked until the answer arrives', async () => {
+  withTemplates(template);
+  routes[`POST /api/v1/templates/${TEMPLATE_ID}/submit`] = () => [
+    202,
+    { id: ID, status: 'QUEUED' },
+  ];
+  open('/templates');
+  await userEvent.click(await screen.findByRole('button', { name: 'Kirim ke penyedia' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Kirim' }));
+  expect(await screen.findByText('Sedang diajukan…')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Ubah|Kirim ke penyedia/ })).toBeNull();
+
+  // The list is read again without a reload.
+  routes['GET /api/v1/templates'] = () => [200, page({ ...template, status: 'PENDING' })];
+  expect(
+    await screen.findByText('Menunggu peninjauan penyedia', {}, { timeout: 4000 }),
+  ).toBeVisible();
+});
+
+test('an unknown outcome tells the user to sync, also on a restricted account', async () => {
+  withTemplates(template);
+  routes['GET /api/v1/whatsapp/accounts'] = () => [200, page({ ...account, status: 'RESTRICTED' })];
+  routes[`POST /api/v1/templates/${TEMPLATE_ID}/submit`] = () => [
+    409,
+    failure('SUBMISSION_UNKNOWN'),
+  ];
+  open('/templates');
+  expect(await screen.findByRole('button', { name: 'Selaraskan' })).toBeEnabled();
+  await userEvent.click(await screen.findByRole('button', { name: 'Kirim ke penyedia' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Kirim' }));
+  expect(await screen.findByText(/Selaraskan template dahulu/)).toBeVisible();
+});

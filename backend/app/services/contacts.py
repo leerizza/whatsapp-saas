@@ -14,7 +14,7 @@
 import hashlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -106,6 +106,10 @@ def _stale() -> ApiError:
     )
 
 
+# The same allowance as the trigger reject_future_consent (0002).
+CLOCK_SKEW = timedelta(minutes=1)
+
+
 class ContactService:
     def __init__(
         self,
@@ -129,10 +133,12 @@ class ContactService:
         return self._clock() + IDEMPOTENCY_LIFETIME
 
     def _not_in_the_future(self, occurred_at: datetime) -> datetime:
-        """The database refuses this too; here it becomes a clear validation error."""
-        if occurred_at > self._clock():
+        """The database refuses this too; here it becomes a clear validation error. A device
+        clock slightly ahead of ours means now: it must not stop an opt-out."""
+        now = self._clock()
+        if occurred_at > now + CLOCK_SKEW:
             raise ApiError(422, "VALIDATION_ERROR", "occurred_at cannot be in the future.")
-        return occurred_at
+        return min(occurred_at, now)
 
     # Contacts -----------------------------------------------------------------
 

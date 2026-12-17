@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: WhatsApp Campaign & Automation Platform API
-  version: 1.3.2
+  version: 1.3.3
   description: Draft PoC/MVP contract. Production disabled; commercial billing/onboarding deferred. Workspace header
     is context only, never authorization. Error responses are normalized. Async 202 is acceptance of job, not delivery.
     Idempotency key reuse with different payload yields 409. JSON objects marked generic are extension points requiring
@@ -5817,6 +5817,11 @@ components:
       - id
       - full_name
       - phone_number
+      - external_reference
+      - email
+      - status
+      - custom_attributes
+      - tags
       - consent_status
       - updated_at
       additionalProperties: false
@@ -6060,8 +6065,13 @@ components:
           - ARCHIVED
       required:
       - id
-      - version_id
+      - account_id
       - name
+      - language
+      - category
+      - components
+      - version_id
+      - version
       - status
       additionalProperties: false
     CampaignInput:

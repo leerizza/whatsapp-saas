@@ -32,8 +32,27 @@ const MESSAGES: Record<string, string> = {
   ACCOUNT_NOT_ALLOWED:
     'Dalam mode uji, hanya akun uji yang dikonfigurasi di server yang dapat dihubungkan.',
   ACCOUNT_DISCONNECTED: 'Hubungkan kembali akun ini sebelum memvalidasinya.',
+  ACCOUNT_NOT_CONNECTED: 'Hubungkan dan validasi akun WhatsApp sebelum mengajukan template.',
+  UNKNOWN_ACCOUNT: 'Akun WhatsApp ini tidak ada di workspace ini.',
+  CONTACT_EXISTS: 'Nomor atau referensi ini sudah dipakai kontak lain.',
+  UNKNOWN_CONTACT: 'Salah satu kontak sudah tidak ada. Muat ulang halaman.',
+  GROUP_EXISTS: 'Grup dengan nama ini sudah ada.',
+  STALE_REVISION: 'Data ini baru saja diubah orang lain. Tutup lalu buka lagi untuk memuatnya.',
+  SUPPRESSION_UNAVAILABLE: 'Penolakan belum dapat dicatat. Hubungi pengelola aplikasi.',
+  TEMPLATE_EXISTS: 'Akun ini sudah memiliki template dengan nama dan bahasa tersebut.',
+  TEMPLATE_ARCHIVED: 'Template yang diarsipkan tidak dapat diubah atau diajukan.',
+  TEMPLATE_IDENTITY_FIXED: 'Akun, nama dan bahasa template tidak dapat diubah.',
+  VERSION_NOT_DRAFT: 'Versi ini sudah diajukan. Ubah isi atau kategorinya untuk membuat draf baru.',
+  SUBMISSION_IN_PROGRESS: 'Versi ini sedang diajukan. Coba lagi sebentar lagi.',
+  SUBMISSION_UNKNOWN:
+    'Penyedia belum memastikan pengajuan terakhir. Selaraskan template dahulu, lalu coba lagi.',
+  PROVIDER_VERSION_LOCKED:
+    'Penyedia belum menerima perubahan karena template ini sedang ditinjau atau dinonaktifkan. Selaraskan untuk melihat status terbarunya.',
   IDEMPOTENCY_CONFLICT: 'Permintaan ini bentrok dengan permintaan sebelumnya. Muat ulang halaman.',
 };
+
+/** Selects the workspace for routes without one in the path. The API checks membership. */
+export const workspaceHeader = (workspaceId: string) => ({ 'X-Workspace-ID': workspaceId });
 
 export class RequestError extends Error {}
 

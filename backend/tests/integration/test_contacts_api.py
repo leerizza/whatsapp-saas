@@ -523,3 +523,29 @@ def test_role_matrix_for_contact_endpoints(
             assert response.status_code == 403, (operation_id, role, response.text)
             after = rows(admin, "contacts", workspace), rows(admin, "contact_groups", workspace)
             assert after == before, (operation_id, role)
+
+
+def test_a_clock_slightly_ahead_does_not_stop_an_opt_out(
+    api: Api, workspace: str, admin: psycopg.Connection
+) -> None:
+    created = create(api, workspace)
+
+    def opt_out(ahead: timedelta) -> int:
+        return api.call(
+            "revoke_consent",
+            "owner",
+            workspace=workspace,
+            path={"id": created["id"]},
+            json={**opt_out_input(), "occurred_at": (datetime.now(UTC) + ahead).isoformat()},
+            key=f"k-{uuid4()}",
+        ).status_code
+
+    assert opt_out(timedelta(minutes=2)) == 422
+    assert opt_out(timedelta(seconds=30)) == 201
+    # Stored as the server's own time. The API and the database may differ by a moment.
+    stored = admin.execute(
+        "SELECT occurred_at < now() + interval '10 seconds' FROM app.contact_consents"
+        " WHERE contact_id = %s",
+        (created["id"],),
+    ).fetchall()
+    assert stored == [(True,)]

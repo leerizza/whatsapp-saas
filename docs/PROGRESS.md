@@ -4,7 +4,7 @@
 | Documentation baseline v1.2 | Complete | Decisions D1–D10; OpenAPI validator PASS |
 | Sprint 0 Foundation | **COMPLETE** | All required checks pass on macOS and CI; PRs #1–#3 merged on the owner's instruction. Log below |
 | Sprint 1 Messaging core | **COMPLETE** | PRs #4, #6, #7, #9, #10, #11, #12 (close-out, `b5c59a0`) and #14 (validation fix, `808f8a4`) are merged into `main`. UAT-021 BLOCKED (Meta account blocked, webhook not connected), recorded as the roadmap allows. Log below |
-| Sprint 2 Contacts/templates | **IN_PROGRESS** | Plan approved by the owner on 16 December 2026. Contract v1.3.2 (D18), migration 0003 (D19) and the contact, group and consent endpoints are merged or green: PRs #16, #17 and #18. Import, templates and the pages remain. Log below |
+| Sprint 2 Contacts/templates | **IN_PROGRESS** | Plan approved by the owner on 16 December 2026. Contract, schema, contact and template endpoints are merged: PRs #16 to #19. The Contacts and Templates pages are in an open PR. Import remains, blocked on the file policy. Log below |
 | Sprint 3–5 | NOT_STARTED | none |
 | Production / billing | NOT_AUTHORIZED | none |
 
@@ -483,6 +483,32 @@ Known: before the fixes `test_real_session_and_revoked_member` failed three time
 |---|---|---|
 | UAT-007 | PASS in MOCK | `test_templates_api.py`: only a draft on a CONNECTED account can be submitted, a refusal is recorded as REJECTED on the version, an archived template refuses both edit and submit, and an unknown provider status becomes DISABLED rather than sendable. The live provider half stays BLOCKED with UAT-021 |
 | UAT-002, UAT-031 | PASS (template part) | `test_role_matrix_for_template_endpoints` over all seven operations and four roles, with no database change on a denial |
+
+### Contacts and Templates pages (PR 6 of the plan): 17 December 2026, macOS
+Branch `feat/sprint-2-pages`, merged with `main` after #19. The shadcn/ui decision is renumbered to D22, because D21 was taken by the template fixes. Contract v1.3.3 marks fields of `Contact` and `Template` as required that the API already always sends.
+
+Adapted to D21 and corrected while doing so:
+
+| Defect | Now |
+|---|---|
+| Editing a template sent only its body, so a header, footer and buttons were lost, at the provider too | Only the body text is replaced |
+| Every API refusal in these forms read "cannot reach the server" | The form shows the reason; the Sprint 2 error codes have their own text |
+| A submitted template stayed "draft" until a reload | The list is read again until the answer arrives, for about one minute, and then advises a sync |
+| A contact form was filled from the list but saved under a fresh revision, which could overwrite a newer edit | Filled from the same read as the revision |
+| An external reference could not be removed, and a contact without a number could not be edited | Both are allowed |
+| A restricted account could not be synced | Any account that is not disconnected can |
+| The menu overflowed at 360 px | It wraps |
+| API: a device clock milliseconds ahead refused a consent grant or an opt-out | Up to one minute ahead counts as now, the allowance the database trigger already had |
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract, generated types | `make check` | PASS |
+| Backend unit, integration | `pytest`, `pytest tests/integration`, MOCK, no META_* values | PASS, 118 and 151 |
+| Component tests, axe, build | `npm test`, `npm run build` | PASS, 24 |
+| Browser tests | `playwright test` against the local stack in MOCK | PASS, 5 of 5; the first run failed 3 and found the menu and clock defects |
+| Mutation checks | 4 page fixes reverted one at a time | Each made a test FAIL; restored |
+
+Open: the template list cannot show an unknown submission after a reload, nor that a sync failed, because the contract has no field for either. The contact part was adapted and tested, not fully reviewed.
 
 ### Next approved task
 PR 4 of the plan: the import pipeline (upload, mapping, preview, commit). It is blocked until the owner approves the file policy and private storage is enabled in `supabase/config.toml`; see `HANDOVER.md` section 8. PR 5 (templates) and PR 6 (the Contacts and Templates pages with shadcn/ui, approved on 16 December 2026) are not blocked by it. D13 is still unconfirmed: the words work as implemented in Sprint 1, so confirming them changes a constant, not the schema.
