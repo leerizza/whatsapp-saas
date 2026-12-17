@@ -312,6 +312,8 @@ Contract branch: `docs/API_CONTRACT.yaml`, `docs/STATIC_VALIDATION.txt`, `docs/D
 
 Contacts branch (PR #18): `backend/app/api/deps.py`, `backend/app/api/routes/contacts.py`, `backend/app/api/routes/groups.py`, `backend/app/core/consent.py`, `backend/app/main.py`, `backend/app/repositories/contacts.py`, `backend/app/schemas/contacts.py`, `backend/app/services/accounts.py`, `backend/app/services/contacts.py`, `backend/app/services/idempotency.py`, `backend/tests/integration/conftest.py`, `backend/tests/integration/test_contacts_api.py`, `backend/tests/unit/test_api.py`, `docs/API_CONTRACT.yaml`, `docs/STATIC_VALIDATION.txt`, `docs/PROGRESS.md`, `frontend/src/types/api.ts`.
 
+Templates branch (PR #19): `backend/alembic/versions/0004_template_writes.py`, `backend/app/api/deps.py`, `backend/app/api/routes/templates.py`, `backend/app/integrations/whatsapp/{base,mock,meta_test}.py`, `backend/app/main.py`, `backend/app/repositories/templates.py`, `backend/app/schemas/templates.py`, `backend/app/services/templates.py`, `backend/app/workers/outbox.py`, `backend/tests/integration/test_contacts_schema.py`, `backend/tests/integration/test_templates_api.py`, `backend/tests/unit/test_api.py`, `backend/tests/unit/test_migration_sql.py`, `backend/tests/unit/test_whatsapp_adapters.py`, `docs/DECISIONS.md`, `docs/PROGRESS.md`.
+
 Schema branch: `backend/alembic/versions/0003_contacts_templates.py`, `backend/tests/integration/test_contacts_schema.py`, `backend/tests/unit/test_migration_sql.py`, `docs/ERD.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md`.
 
 ### Migration 0003 (PR 2 of the plan)
@@ -413,6 +415,48 @@ Three CI runs. `ruff`, `mypy` strict and the unit tests passed locally before ea
 | UAT-002, UAT-031 | PASS (Sprint 2 part) | `test_role_matrix_for_contact_endpoints` over all fourteen operations and four roles, with no database change on a denial, and `test_another_workspace_cannot_reach_these_contacts` |
 | UAT-003, UAT-005 | NOT_STARTED | They belong to the import PR |
 | UAT-006, UAT-007 | PARTIAL | Consent state and template status are readable and enforced at the API; refusal at dispatch is Sprint 3 |
+
+Mutation checks for this PR are NOT_RUN: they need someone to disable one guard at a time on a local stack.
+
+### Templates: PR #19 (PR 5 of the plan)
+Branch `feat/sprint-2-templates`, green on 17 December 2026. The seven template operations of the contract on migration 0003, with no contract change: v1.3.2 already described them.
+
+What the endpoints enforce, recorded as D20:
+- A provider status is mapped explicitly and fails closed. APPROVED, PENDING, REJECTED, PAUSED and DISABLED keep their meaning, IN_APPEAL counts as PENDING, and anything else becomes DISABLED, never APPROVED, with the raw value kept beside it.
+- The account, name and language identify a template at the provider and cannot be edited; the category can.
+- A version the provider has seen is never rewritten. Changing the wording of a submitted version creates the next version as a draft; a draft is rewritten in place. A campaign can therefore hold an immutable reference.
+- Submit and sync are queued for the outbox worker, so no provider call happens inside a request, and only the worker's answer moves a version out of DRAFT. A submit job is deduplicated by version, so one version is never submitted twice even under a different idempotency key.
+- Submitting needs a CONNECTED account and a draft; the worker checks both again before it calls anything.
+- Archiving hides a template and deletes nothing.
+- A sync matches by name and language, and its version by the provider's own ID, so repeating it updates rather than piles up versions. It never deletes: a template the provider stops listing keeps its last known state.
+
+The adapter contract gained `submit_template` and `list_templates`. MOCK implements both offline and deterministically. **META_TEST is unverified against the live API**: it is written against the documented Graph endpoints, but the test WABA is blocked, so only MOCK proves these paths while UAT-021 is BLOCKED.
+
+### Defects CI found in PR #19
+One run, three failures, all of them mistakes in migration 0003 and none visible without a database: `ruff`, `mypy` and the 106 unit tests passed before it.
+
+| Defect | Effect |
+|---|---|
+| The UPDATE grant on `template_versions` left out `components` | Every edit of a draft answered 500, permission denied |
+| The INSERT grant left out `status`, `provider_status_raw` and `synced_at` | The sync job failed and recorded nothing |
+| The stored check demanded a provider ID for every status except DRAFT and ARCHIVED | A refusal is REJECTED with no ID, so it violated the constraint and the job was rescheduled instead of recording the verdict |
+
+Migration **0004** fixes all three: it widens the two grants and replaces that check so a refusal needs no ID, while PENDING, APPROVED, PAUSED and DISABLED still require one. 0003 is applied and was not edited (D19); the unnamed check is located by its stored definition, not by a generated name. The downgrade turns a refusal without an ID back into a draft, because 0003's shape cannot hold one, and keeps the reason in `provider_status_raw`.
+
+### Results on PR #19, run 50034923521
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract, generated types | `make check` | PASS |
+| Unit and component tests | `make test` | PASS, 106 backend (9 new for the adapters and the status mapping) and 12 frontend |
+| Database, RLS, API and worker against PostgreSQL | `make test-integration` | PASS, 134 (13 template API and worker tests, 2 new schema tests for 0004) |
+| Browser tests | `make e2e` | PASS, 4 of 4 |
+| Secret scan and dependency audit | `make scan` | PASS |
+
+### UAT status after PR #19
+| ID | Status | Evidence |
+|---|---|---|
+| UAT-007 | PASS in MOCK | `test_templates_api.py`: only a draft on a CONNECTED account can be submitted, a refusal is recorded as REJECTED on the version, an archived template refuses both edit and submit, and an unknown provider status becomes DISABLED rather than sendable. The live provider half stays BLOCKED with UAT-021 |
+| UAT-002, UAT-031 | PASS (template part) | `test_role_matrix_for_template_endpoints` over all seven operations and four roles, with no database change on a denial |
 
 Mutation checks for this PR are NOT_RUN: they need someone to disable one guard at a time on a local stack.
 
