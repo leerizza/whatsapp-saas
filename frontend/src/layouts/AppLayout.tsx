@@ -8,6 +8,8 @@ import { applyTheme, currentTheme } from '../lib/theme';
 
 const LINKS = [
   ['/workspaces', 'Workspace'],
+  ['/contacts', 'Kontak'],
+  ['/templates', 'Template'],
   ['/integrations', 'Integrasi'],
   ['/settings', 'Pengaturan'],
 ] as const;

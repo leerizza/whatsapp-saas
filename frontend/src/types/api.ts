@@ -1369,15 +1369,15 @@ export interface components {
             full_name: string;
             /** @description Null when the provider identifies the person without a phone number. */
             phone_number: string | null;
-            external_reference?: string | null;
+            external_reference: string | null;
             /** Format: email */
-            email?: string | null;
+            email: string | null;
             /** @enum {string} */
-            status?: "ACTIVE" | "ARCHIVED";
-            custom_attributes?: {
+            status: "ACTIVE" | "ARCHIVED";
+            custom_attributes: {
                 [key: string]: unknown;
             };
-            tags?: string[];
+            tags: string[];
             /** @enum {string} */
             consent_status: "UNKNOWN" | "GRANTED" | "REVOKED";
             /** Format: date-time */
@@ -1493,17 +1493,17 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
-            account_id?: string;
+            account_id: string;
             name: string;
-            language?: string;
+            language: string;
             /** @enum {string} */
-            category?: "UTILITY" | "MARKETING" | "AUTHENTICATION";
-            components?: {
+            category: "UTILITY" | "MARKETING" | "AUTHENTICATION";
+            components: {
                 [key: string]: unknown;
             }[];
             /** Format: uuid */
             version_id: string;
-            version?: number;
+            version: number;
             /** @enum {string} */
             status: "DRAFT" | "PENDING" | "APPROVED" | "REJECTED" | "PAUSED" | "DISABLED" | "ARCHIVED";
         };

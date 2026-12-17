@@ -35,6 +35,9 @@ const MESSAGES: Record<string, string> = {
   IDEMPOTENCY_CONFLICT: 'Permintaan ini bentrok dengan permintaan sebelumnya. Muat ulang halaman.',
 };
 
+/** Selects the workspace for routes without one in the path. The API checks membership. */
+export const workspaceHeader = (workspaceId: string) => ({ 'X-Workspace-ID': workspaceId });
+
 export class RequestError extends Error {}
 
 /** Returns the data or throws a message that can be shown to the user. */

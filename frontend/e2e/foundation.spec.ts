@@ -151,3 +151,58 @@ test('layout, contrast and keyboard use', async ({ page }) => {
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Lewati ke konten' })).toBeFocused();
 });
+
+test('manage a contact, its consent and a template in MOCK', async ({ page }) => {
+  await register(page, newEmail('eka'));
+  await createWorkspace(page, `Toko ${randomUUID().slice(0, 6)}`);
+
+  // An account is needed before a template can exist, and the MOCK worker validates it.
+  await page.getByRole('link', { name: 'Integrasi' }).click();
+  const label = `Nomor ${randomUUID().slice(0, 6)}`;
+  await page.getByLabel('Nama akun').fill(label);
+  await page.getByLabel('WABA ID').fill('waba-uji');
+  await page.getByLabel('Phone number ID').fill(`pn-uji-${randomUUID().slice(0, 8)}`);
+  await page.getByRole('button', { name: 'Hubungkan' }).click();
+  await page.getByRole('button', { name: `Validasi ${label}` }).click();
+  await expect(page.getByText('Terhubung', { exact: true })).toBeVisible({ timeout: 20_000 });
+
+  await page.getByRole('link', { name: 'Kontak' }).click();
+  await expect(page.getByRole('heading', { name: 'Kontak', exact: true })).toBeVisible();
+  await expect(page.getByText(/Menambahkan kontak tidak berarti pelanggan setuju/)).toBeVisible();
+
+  const phone = `+62812${String(Math.floor(Math.random() * 1e9)).padStart(9, '0')}`;
+  await page.getByRole('button', { name: 'Tambah kontak' }).click();
+  await page.getByLabel('Nama lengkap').fill('Siti Sintetis');
+  await page.getByLabel('Nomor WhatsApp').fill(phone);
+  await page.getByLabel('Label').fill('langganan');
+  await page.getByRole('button', { name: 'Simpan' }).click();
+  await expect(page.getByText('Belum ada persetujuan')).toBeVisible();
+
+  // Consent is recorded with its evidence, and the list then says so.
+  await page.getByRole('button', { name: 'Persetujuan' }).click();
+  await page.getByLabel('Sumber').first().fill('formulir pendaftaran');
+  await page.getByLabel('Bukti').fill(`berkas-${randomUUID().slice(0, 8)}`);
+  await page.getByRole('button', { name: 'Catat persetujuan' }).click();
+  await expect(page.getByText('Setuju · Pengingat janji', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Tutup' }).click();
+  await expect(page.getByText('Setuju menerima pesan')).toBeVisible();
+  await checkLayout(page);
+
+  await page.getByRole('link', { name: 'Template' }).click();
+  await expect(page.getByRole('heading', { name: 'Template pesan' })).toBeVisible();
+  const name = `pengingat_${randomUUID().slice(0, 8).replaceAll('-', '')}`;
+  await page.getByRole('button', { name: 'Buat template' }).click();
+  await page.getByLabel('Nama template').fill(name);
+  await page.getByLabel('Isi pesan').fill('Halo, janji Anda besok.');
+  await page.getByRole('button', { name: 'Simpan draf' }).click();
+  await expect(page.getByText('Draf, belum dikirim ke penyedia')).toBeVisible();
+
+  // The MOCK provider answers PENDING: acceptance for review is never approval.
+  await page.getByRole('button', { name: 'Kirim ke penyedia' }).click();
+  await expect(
+    page.getByText(/Persetujuan adalah keputusan penyedia, bukan hasil langsung/),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Kirim', exact: true }).click();
+  await expect(page.getByText('Menunggu peninjauan penyedia')).toBeVisible({ timeout: 20_000 });
+  await checkLayout(page);
+});

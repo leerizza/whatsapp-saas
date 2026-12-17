@@ -1,0 +1,797 @@
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '../../components/dialog';
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../../components/table';
+import { Button, Card, Field, Select, Status } from '../../components/ui';
+import { api, messageOf, unwrap, workspaceHeader } from '../../lib/api';
+import { text, useSubmit } from '../auth/useSubmit';
+import { ROLE_NAMES, selectedWorkspace, workspaceQuery } from '../workspaces/queries';
+import {
+  CONSENT_SCOPES,
+  CONSENT_STATUS,
+  consentQuery,
+  contactQuery,
+  contactsQuery,
+  formatMoment,
+  groupMembersQuery,
+  groupsQuery,
+  SCOPE_NAMES,
+  withKey,
+  type Contact,
+  type ContactFilters,
+  type Group,
+} from './queries';
+
+const READERS = new Set(['OWNER', 'ADMIN', 'OPERATOR']);
+const MANAGERS = new Set(['OWNER', 'ADMIN']);
+
+export function ContactsPage() {
+  const id = selectedWorkspace();
+  return (
+    <>
+      <h1 className="text-2xl font-semibold">Kontak</h1>
+      {id ? (
+        <Contacts workspaceId={id} />
+      ) : (
+        <p>
+          Belum ada workspace yang dipilih.{' '}
+          <Link className="text-accent underline" to="/workspaces">
+            Pilih workspace
+          </Link>
+        </p>
+      )}
+    </>
+  );
+}
+
+function Contacts({ workspaceId }: { workspaceId: string }) {
+  const workspace = useQuery(workspaceQuery(workspaceId));
+  if (workspace.isPending) return <p role="status">Memuat…</p>;
+  if (workspace.isError) return <Status error={messageOf(workspace.error)} />;
+  const { role, timezone } = workspace.data;
+  if (!READERS.has(role)) {
+    return (
+      <p>
+        Peran Anda: {ROLE_NAMES[role]}. Kontak hanya dapat dilihat oleh pemilik, admin dan operator.
+      </p>
+    );
+  }
+  const manager = MANAGERS.has(role);
+  return (
+    <>
+      <p className="text-muted">
+        Menambahkan kontak tidak berarti pelanggan setuju menerima pesan. Persetujuan dicatat
+        terpisah.
+      </p>
+      <ContactList workspaceId={workspaceId} manager={manager} timezone={timezone} role={role} />
+      <Groups workspaceId={workspaceId} manager={manager} />
+    </>
+  );
+}
+
+function ContactList({
+  workspaceId,
+  manager,
+  timezone,
+  role,
+}: {
+  workspaceId: string;
+  manager: boolean;
+  timezone: string;
+  role: string;
+}) {
+  const [filters, setFilters] = useState<ContactFilters>({ status: 'ACTIVE' });
+  const groups = useInfiniteQuery(groupsQuery(workspaceId));
+  const contacts = useInfiniteQuery(contactsQuery(workspaceId, filters));
+  const items = contacts.data?.pages.flatMap((page) => page.items) ?? [];
+  const groupOptions = groups.data?.pages.flatMap((page) => page.items) ?? [];
+
+  function change(part: Partial<ContactFilters>) {
+    setFilters((current) => ({ ...current, ...part }));
+  }
+
+  return (
+    <Card title="Daftar kontak">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="min-w-48 flex-1">
+          <Field
+            label="Cari"
+            type="search"
+            defaultValue={filters.q ?? ''}
+            hint="Nama, nomor atau referensi"
+            onChange={(event) => {
+              change({ q: event.currentTarget.value });
+            }}
+          />
+        </div>
+        <Select
+          label="Grup"
+          value={filters.group_id ?? ''}
+          onChange={(event) => {
+            change({ group_id: event.currentTarget.value });
+          }}
+          options={[['', 'Semua grup'], ...groupOptions.map((g) => [g.id, g.name] as const)]}
+        />
+        <Select
+          label="Persetujuan"
+          value={filters.consent ?? ''}
+          onChange={(event) => {
+            change({
+              consent: (event.currentTarget.value || undefined) as Contact['consent_status'],
+            });
+          }}
+          options={[
+            ['', 'Semua status'],
+            ['GRANTED', CONSENT_STATUS.GRANTED.text],
+            ['REVOKED', CONSENT_STATUS.REVOKED.text],
+            ['UNKNOWN', CONSENT_STATUS.UNKNOWN.text],
+          ]}
+        />
+        <Select
+          label="Arsip"
+          value={filters.status ?? 'ACTIVE'}
+          onChange={(event) => {
+            change({ status: event.currentTarget.value as Contact['status'] });
+          }}
+          options={[
+            ['ACTIVE', 'Aktif'],
+            ['ARCHIVED', 'Diarsipkan'],
+          ]}
+        />
+        {manager && <ContactForm workspaceId={workspaceId} />}
+      </div>
+
+      {contacts.isPending && <p role="status">Memuat kontak…</p>}
+      {contacts.isError && <Status error={messageOf(contacts.error)} />}
+      {contacts.isSuccess && items.length === 0 && (
+        <p role="status">Belum ada kontak yang cocok dengan penyaring ini.</p>
+      )}
+      {items.length > 0 && (
+        <Table>
+          <TableCaption>Kontak dalam workspace ini</TableCaption>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Nama</TableHead>
+              <TableHead>Nomor</TableHead>
+              <TableHead>Persetujuan</TableHead>
+              <TableHead>Label</TableHead>
+              <TableHead>Diperbarui</TableHead>
+              <TableHead>Tindakan</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {items.map((contact) => (
+              <TableRow key={contact.id}>
+                <TableCell>{contact.full_name}</TableCell>
+                <TableCell>{contact.phone_number ?? 'Tanpa nomor'}</TableCell>
+                <TableCell className={CONSENT_STATUS[contact.consent_status].tone}>
+                  {CONSENT_STATUS[contact.consent_status].text}
+                </TableCell>
+                <TableCell>{contact.tags.join(', ') || '—'}</TableCell>
+                <TableCell>{formatMoment(contact.updated_at, timezone)}</TableCell>
+                <TableCell className="space-x-2 whitespace-nowrap">
+                  <ConsentPanel
+                    workspaceId={workspaceId}
+                    contact={contact}
+                    manager={manager}
+                    role={role}
+                    timezone={timezone}
+                  />
+                  {manager && <ContactForm workspaceId={workspaceId} contact={contact} />}
+                  {manager && contact.status === 'ACTIVE' && (
+                    <ArchiveContact workspaceId={workspaceId} contact={contact} />
+                  )}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      {contacts.hasNextPage && (
+        <Button variant="secondary" onClick={() => void contacts.fetchNextPage()}>
+          Muat lebih banyak
+        </Button>
+      )}
+    </Card>
+  );
+}
+
+function ContactForm({ workspaceId, contact }: { workspaceId: string; contact?: Contact }) {
+  const [open, setOpen] = useState(false);
+  const editing = contact !== undefined;
+  const queryClient = useQueryClient();
+  // An edit needs the revision the server last gave for this contact.
+  const current = useQuery({
+    ...contactQuery(workspaceId, contact?.id ?? ''),
+    enabled: open && editing,
+  });
+
+  const { busy, error, onSubmit } = useSubmit(async (form) => {
+    const tags = text(form, 'tags')
+      .split(',')
+      .map((tag) => tag.trim())
+      .filter(Boolean);
+    const body = {
+      full_name: text(form, 'full_name'),
+      phone_number: text(form, 'phone_number'),
+      tags,
+      ...(text(form, 'external_reference')
+        ? { external_reference: text(form, 'external_reference') }
+        : {}),
+    };
+    if (editing) {
+      if (!current.data) return 'Revisi kontak belum dimuat. Coba lagi.';
+      unwrap(
+        await api.PATCH('/api/v1/contacts/{id}', {
+          params: {
+            path: { id: contact.id },
+            header: { ...workspaceHeader(workspaceId), 'If-Match': current.data.revision },
+          },
+          body,
+        }),
+      );
+    } else {
+      unwrap(
+        await api.POST('/api/v1/contacts', {
+          params: { header: withKey(workspaceId) },
+          body,
+        }),
+      );
+    }
+    await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId, 'contacts'] });
+    setOpen(false);
+    return undefined;
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant={editing ? 'secondary' : 'primary'}>
+          {editing ? 'Ubah' : 'Tambah kontak'}
+        </Button>
+      </DialogTrigger>
+      <DialogContent aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>{editing ? 'Ubah kontak' : 'Kontak baru'}</DialogTitle>
+        </DialogHeader>
+        <form onSubmit={onSubmit} className="space-y-4">
+          <Field
+            label="Nama lengkap"
+            name="full_name"
+            required
+            maxLength={150}
+            defaultValue={contact?.full_name ?? ''}
+          />
+          <Field
+            label="Nomor WhatsApp"
+            name="phone_number"
+            required={!editing}
+            placeholder="+6281200000001"
+            hint="Format internasional, diawali tanda plus."
+            defaultValue={contact?.phone_number ?? ''}
+          />
+          <Field
+            label="Referensi internal"
+            name="external_reference"
+            maxLength={128}
+            hint="Opsional, misalnya nomor pelanggan."
+            defaultValue={contact?.external_reference ?? ''}
+          />
+          <Field
+            label="Label"
+            name="tags"
+            hint="Pisahkan dengan koma."
+            defaultValue={contact?.tags.join(', ') ?? ''}
+          />
+          <Status error={error} />
+          <DialogFooter>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setOpen(false);
+              }}
+            >
+              Batal
+            </Button>
+            <Button type="submit" disabled={busy || (editing && current.isPending)}>
+              {busy ? 'Menyimpan…' : 'Simpan'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ArchiveContact({ workspaceId, contact }: { workspaceId: string; contact: Contact }) {
+  const [open, setOpen] = useState(false);
+  const queryClient = useQueryClient();
+  const archive = useMutation({
+    mutationFn: async () =>
+      unwrap(
+        await api.DELETE('/api/v1/contacts/{id}', {
+          params: { path: { id: contact.id }, header: workspaceHeader(workspaceId) },
+        }),
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId, 'contacts'] });
+      setOpen(false);
+    },
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="danger">Arsipkan</Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Arsipkan {contact.full_name}?</DialogTitle>
+          <DialogDescription>
+            Kontak disembunyikan dari daftar aktif. Riwayat dan catatan persetujuan tetap tersimpan.
+          </DialogDescription>
+        </DialogHeader>
+        <Status error={archive.isError ? messageOf(archive.error) : undefined} />
+        <DialogFooter>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setOpen(false);
+            }}
+          >
+            Batal
+          </Button>
+          <Button
+            variant="danger"
+            disabled={archive.isPending}
+            onClick={() => {
+              archive.mutate();
+            }}
+          >
+            {archive.isPending ? 'Mengarsipkan…' : 'Arsipkan'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ConsentPanel({
+  workspaceId,
+  contact,
+  manager,
+  role,
+  timezone,
+}: {
+  workspaceId: string;
+  contact: Contact;
+  manager: boolean;
+  role: string;
+  timezone: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const queryClient = useQueryClient();
+  // Only owners and admins may read the history; an operator sees the opt-out form alone.
+  const history = useInfiniteQuery({
+    ...consentQuery(workspaceId, contact.id),
+    enabled: open && manager,
+  });
+  const events = history.data?.pages.flatMap((page) => page.items) ?? [];
+
+  async function done() {
+    await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId, 'contacts'] });
+    await queryClient.invalidateQueries({
+      queryKey: ['workspace', workspaceId, 'contact', contact.id, 'consent'],
+    });
+  }
+
+  const grant = useSubmit(async (form) => {
+    unwrap(
+      await api.POST('/api/v1/contacts/{id}/consent', {
+        params: { path: { id: contact.id }, header: withKey(workspaceId) },
+        body: {
+          scope: text(form, 'scope') as (typeof CONSENT_SCOPES)[number][0],
+          source: text(form, 'source'),
+          evidence_ref: text(form, 'evidence_ref'),
+          occurred_at: new Date().toISOString(),
+        },
+      }),
+    );
+    await done();
+    return undefined;
+  });
+
+  const optOut = useSubmit(async (form) => {
+    unwrap(
+      await api.POST('/api/v1/contacts/{id}/opt-out', {
+        params: { path: { id: contact.id }, header: withKey(workspaceId) },
+        body: { source: text(form, 'source'), occurred_at: new Date().toISOString() },
+      }),
+    );
+    await done();
+    return undefined;
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="secondary">Persetujuan</Button>
+      </DialogTrigger>
+      <DialogContent aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>Persetujuan {contact.full_name}</DialogTitle>
+        </DialogHeader>
+        <p className={CONSENT_STATUS[contact.consent_status].tone}>
+          Status sekarang: {CONSENT_STATUS[contact.consent_status].text}
+        </p>
+
+        {manager && (
+          <form onSubmit={grant.onSubmit} className="mt-4 space-y-3 border-t border-line/40 pt-4">
+            <h3 className="font-medium">Catat persetujuan</h3>
+            <Select label="Keperluan" name="scope" options={CONSENT_SCOPES} />
+            <Field
+              label="Sumber"
+              name="source"
+              required
+              maxLength={80}
+              hint="Misalnya: formulir pendaftaran"
+            />
+            <Field
+              label="Bukti"
+              name="evidence_ref"
+              required
+              maxLength={256}
+              hint="Rujukan berkas atau nomor tanda terima. Bukti wajib; label keperluan saja tidak cukup."
+            />
+            <Status error={grant.error} />
+            <Button type="submit" disabled={grant.busy}>
+              {grant.busy ? 'Menyimpan…' : 'Catat persetujuan'}
+            </Button>
+          </form>
+        )}
+
+        <form onSubmit={optOut.onSubmit} className="mt-4 space-y-3 border-t border-line/40 pt-4">
+          <h3 className="font-medium">Catat penolakan (opt-out)</h3>
+          <p className="text-muted">
+            Penolakan berlaku untuk semua keperluan dan tidak dapat dibatalkan.
+          </p>
+          <Field label="Sumber" name="source" required maxLength={80} hint="Misalnya: telepon" />
+          <Status error={optOut.error} />
+          <Button type="submit" variant="danger" disabled={optOut.busy}>
+            {optOut.busy ? 'Menyimpan…' : 'Catat penolakan'}
+          </Button>
+        </form>
+
+        {manager ? (
+          <div className="mt-4 border-t border-line/40 pt-4">
+            <h3 className="font-medium">Riwayat</h3>
+            {history.isPending && <p role="status">Memuat riwayat…</p>}
+            {history.isError && <Status error={messageOf(history.error)} />}
+            {history.isSuccess && events.length === 0 && <p>Belum ada catatan.</p>}
+            <ul className="space-y-1">
+              {events.map((event) => (
+                <li key={event.id}>
+                  {event.action === 'GRANTED' ? 'Setuju' : 'Menolak'} · {SCOPE_NAMES[event.scope]} ·{' '}
+                  {formatMoment(event.occurred_at, timezone)} · {event.source}
+                </li>
+              ))}
+            </ul>
+            {history.hasNextPage && (
+              <Button variant="secondary" onClick={() => void history.fetchNextPage()}>
+                Muat lebih banyak
+              </Button>
+            )}
+          </div>
+        ) : (
+          <p className="mt-4 text-muted">
+            Peran Anda: {ROLE_NAMES[role as keyof typeof ROLE_NAMES]}. Riwayat persetujuan hanya
+            dapat dibaca pemilik dan admin.
+          </p>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Groups({ workspaceId, manager }: { workspaceId: string; manager: boolean }) {
+  const groups = useInfiniteQuery(groupsQuery(workspaceId));
+  const items = groups.data?.pages.flatMap((page) => page.items) ?? [];
+  return (
+    <Card title="Grup">
+      {manager ? (
+        <GroupForm workspaceId={workspaceId} />
+      ) : (
+        <p className="text-muted">Hanya pemilik dan admin yang dapat mengubah grup.</p>
+      )}
+      {groups.isPending && <p role="status">Memuat grup…</p>}
+      {groups.isError && <Status error={messageOf(groups.error)} />}
+      {groups.isSuccess && items.length === 0 && <p role="status">Belum ada grup.</p>}
+      <ul className="space-y-2">
+        {items.map((group) => (
+          <li key={group.id} className="flex flex-wrap items-center gap-2">
+            <span className="flex-1">
+              {group.name}
+              {group.description ? ` — ${group.description}` : ''}
+            </span>
+            {manager && <GroupMembers workspaceId={workspaceId} group={group} />}
+            {manager && <GroupForm workspaceId={workspaceId} group={group} />}
+            {manager && <DeleteGroup workspaceId={workspaceId} group={group} />}
+          </li>
+        ))}
+      </ul>
+      {groups.hasNextPage && (
+        <Button variant="secondary" onClick={() => void groups.fetchNextPage()}>
+          Muat lebih banyak
+        </Button>
+      )}
+    </Card>
+  );
+}
+
+function GroupForm({ workspaceId, group }: { workspaceId: string; group?: Group }) {
+  const [open, setOpen] = useState(false);
+  const editing = group !== undefined;
+  const queryClient = useQueryClient();
+  const { busy, error, onSubmit } = useSubmit(async (form) => {
+    const body = {
+      name: text(form, 'name'),
+      ...(text(form, 'description') ? { description: text(form, 'description') } : {}),
+    };
+    if (editing) {
+      unwrap(
+        await api.PATCH('/api/v1/contact-groups/{id}', {
+          params: { path: { id: group.id }, header: workspaceHeader(workspaceId) },
+          body,
+        }),
+      );
+    } else {
+      unwrap(
+        await api.POST('/api/v1/contact-groups', {
+          params: { header: withKey(workspaceId) },
+          body,
+        }),
+      );
+    }
+    await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId, 'groups'] });
+    setOpen(false);
+    return undefined;
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant={editing ? 'secondary' : 'primary'}>
+          {editing ? 'Ubah' : 'Tambah grup'}
+        </Button>
+      </DialogTrigger>
+      <DialogContent aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>{editing ? 'Ubah grup' : 'Grup baru'}</DialogTitle>
+        </DialogHeader>
+        <form onSubmit={onSubmit} className="space-y-4">
+          <Field
+            label="Nama"
+            name="name"
+            required
+            maxLength={120}
+            defaultValue={group?.name ?? ''}
+          />
+          <Field
+            label="Keterangan"
+            name="description"
+            maxLength={500}
+            defaultValue={group?.description ?? ''}
+          />
+          <Status error={error} />
+          <DialogFooter>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setOpen(false);
+              }}
+            >
+              Batal
+            </Button>
+            <Button type="submit" disabled={busy}>
+              {busy ? 'Menyimpan…' : 'Simpan'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeleteGroup({ workspaceId, group }: { workspaceId: string; group: Group }) {
+  const [open, setOpen] = useState(false);
+  const queryClient = useQueryClient();
+  const remove = useMutation({
+    mutationFn: async () =>
+      unwrap(
+        await api.DELETE('/api/v1/contact-groups/{id}', {
+          params: { path: { id: group.id }, header: workspaceHeader(workspaceId) },
+        }),
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId, 'groups'] });
+      setOpen(false);
+    },
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="danger">Hapus</Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Hapus grup {group.name}?</DialogTitle>
+          <DialogDescription>
+            Hanya keanggotaan grup yang dihapus. Kontak, persetujuan dan riwayatnya tetap ada.
+          </DialogDescription>
+        </DialogHeader>
+        <Status error={remove.isError ? messageOf(remove.error) : undefined} />
+        <DialogFooter>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setOpen(false);
+            }}
+          >
+            Batal
+          </Button>
+          <Button
+            variant="danger"
+            disabled={remove.isPending}
+            onClick={() => {
+              remove.mutate();
+            }}
+          >
+            {remove.isPending ? 'Menghapus…' : 'Hapus'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Membership is replaced as a whole, so every current member is loaded before the form can
+ * be saved. Saving a partial list would silently drop the members that were never loaded.
+ */
+function GroupMembers({ workspaceId, group }: { workspaceId: string; group: Group }) {
+  const [open, setOpen] = useState(false);
+  // Only the changes are kept; membership itself comes from the server.
+  const [changed, setChanged] = useState<Map<string, boolean>>(new Map());
+  const queryClient = useQueryClient();
+  const members = useInfiniteQuery({ ...groupMembersQuery(workspaceId, group.id), enabled: open });
+  const contacts = useInfiniteQuery({
+    ...contactsQuery(workspaceId, { status: 'ACTIVE' }),
+    enabled: open,
+  });
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = members;
+  const loaded = members.isSuccess && !hasNextPage;
+  const current = members.data?.pages.flatMap((page) => page.items) ?? [];
+  const choices = contacts.data?.pages.flatMap((page) => page.items) ?? [];
+  const isMember = (id: string) => current.some((member) => member.id === id);
+  const selected = (id: string) => changed.get(id) ?? isMember(id);
+  const chosen = [
+    ...new Set([...current, ...choices].filter((contact) => selected(contact.id)).map((c) => c.id)),
+  ];
+
+  // Every page of members is read before saving, because a save replaces the whole list.
+  useEffect(() => {
+    if (open && hasNextPage && !isFetchingNextPage) void fetchNextPage();
+  }, [open, hasNextPage, isFetchingNextPage, fetchNextPage]);
+
+  function toggle(id: string) {
+    setChanged((previous) => new Map(previous).set(id, !selected(id)));
+  }
+
+  const save = useMutation({
+    mutationFn: async () =>
+      unwrap(
+        await api.PUT('/api/v1/contact-groups/{id}/members', {
+          params: { path: { id: group.id }, header: withKey(workspaceId) },
+          body: { contact_ids: chosen },
+        }),
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['workspace', workspaceId] });
+      setOpen(false);
+      setChanged(new Map());
+    },
+  });
+
+  // Members outside the page of contacts shown stay selected and are kept on save.
+  const hidden = current.filter(
+    (member) => !choices.some((choice) => choice.id === member.id) && selected(member.id),
+  );
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setChanged(new Map());
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="secondary">Anggota</Button>
+      </DialogTrigger>
+      <DialogContent aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>Anggota grup {group.name}</DialogTitle>
+        </DialogHeader>
+        {(members.isPending || !loaded) && <p role="status">Memuat anggota…</p>}
+        {members.isError && <Status error={messageOf(members.error)} />}
+        {contacts.isError && <Status error={messageOf(contacts.error)} />}
+        {loaded && (
+          <fieldset className="space-y-2">
+            <legend className="sr-only">Pilih kontak</legend>
+            {choices.map((contact) => (
+              <label key={contact.id} className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={selected(contact.id)}
+                  onChange={() => {
+                    toggle(contact.id);
+                  }}
+                />
+                <span>
+                  {contact.full_name} · {contact.phone_number ?? 'Tanpa nomor'}
+                </span>
+              </label>
+            ))}
+            {contacts.hasNextPage && (
+              <Button variant="secondary" onClick={() => void contacts.fetchNextPage()}>
+                Muat kontak lain
+              </Button>
+            )}
+            {hidden.length > 0 && (
+              <p className="text-muted">
+                {hidden.length} anggota tidak tampil di halaman ini dan tetap menjadi anggota.
+              </p>
+            )}
+          </fieldset>
+        )}
+        <Status error={save.isError ? messageOf(save.error) : undefined} />
+        <DialogFooter>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setOpen(false);
+            }}
+          >
+            Batal
+          </Button>
+          <Button
+            disabled={!loaded || save.isPending}
+            onClick={() => {
+              save.mutate();
+            }}
+          >
+            {save.isPending ? 'Menyimpan…' : 'Simpan anggota'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -1,5 +1,5 @@
 import { infiniteQueryOptions } from '@tanstack/react-query';
-import { api, unwrap, type Schemas } from '../../lib/api';
+import { api, unwrap, workspaceHeader, type Schemas } from '../../lib/api';
 
 export type Account = Schemas['Account'];
 
@@ -17,9 +17,6 @@ export const WEBHOOK_STATUS: Record<string, string> = {
   ACTIVE: 'Aktif',
   ERROR: 'Bermasalah',
 };
-
-/** Accounts are chosen by the X-Workspace-ID header; the API checks membership. */
-export const workspaceHeader = (workspaceId: string) => ({ 'X-Workspace-ID': workspaceId });
 
 export const accountsQuery = (workspaceId: string) =>
   infiniteQueryOptions({
