@@ -7,6 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.core.errors import ApiError, unauthenticated
 from app.core.security import Principal, TokenVerifier
 from app.services.accounts import AccountService
+from app.services.contacts import ContactService
 from app.services.workspaces import WorkspaceService
 
 _bearer = HTTPBearer(auto_error=False)
@@ -47,6 +48,11 @@ def get_account_service(request: Request) -> AccountService:
     return service
 
 
+def get_contact_service(request: Request) -> ContactService:
+    service: ContactService = request.app.state.contacts
+    return service
+
+
 def get_service(request: Request) -> WorkspaceService:
     service: WorkspaceService = request.app.state.workspaces
     return service
@@ -57,6 +63,9 @@ WorkspaceId = Annotated[UUID, Depends(get_workspace_id)]
 Workspaces = Annotated[WorkspaceService, Depends(get_service)]
 SelectedWorkspace = Annotated[UUID, Depends(get_selected_workspace)]
 Accounts = Annotated[AccountService, Depends(get_account_service)]
+Contacts = Annotated[ContactService, Depends(get_contact_service)]
 IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)]
+"""The revision a read returned. An edit that carries a stale one changes nothing (D18)."""
+IfMatch = Annotated[str, Header(alias="If-Match", min_length=1, max_length=128)]
 Cursor = Annotated[str | None, Query(max_length=512)]
 Limit = Annotated[int, Query(ge=1, le=100)]

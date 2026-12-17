@@ -1,6 +1,6 @@
-Contract v1.3.0, checked 16 December 2026
+Contract v1.3.2, checked 17 December 2026
 OpenAPI 3.1 document (openapi-spec-validator 0.9.0): PASS
 Operations: 79
 Schemas: 63
 Runtime conformance of Sprint 0 and Sprint 1 routes: see docs/PROGRESS.md
-Sprint 2 operations have no implementation yet; the contract is ahead of the API by design.
+Sprint 2 contact, group and consent routes are implemented and checked against this document in tests/integration/test_contacts_api.py; import and template routes have no implementation yet.

@@ -158,6 +158,8 @@ class Api:
         key: str | None = None,
         json: Any = None,
         workspace: str | None = None,
+        params: dict[str, Any] | None = None,
+        extra: dict[str, str] | None = None,
     ) -> httpx.Response:
         method, template, _ = operations()[operation_id]
         path = path or {}
@@ -169,8 +171,9 @@ class Api:
             headers["X-Workspace-ID"] = workspace
         if key:
             headers["Idempotency-Key"] = key
+        headers |= extra or {}
         response: httpx.Response = self.client.request(
-            method, template.format(**path), headers=headers, json=json
+            method, template.format(**path), headers=headers, json=json, params=params
         )
         assert_matches(operation_id, response)
         return response
@@ -198,7 +201,16 @@ def api(urls: Urls, signing_key: SigningKey) -> Iterator[Api]:
 @contextmanager
 def serve(urls: Urls, signing_key: SigningKey, **settings: Any) -> Iterator[Api]:
     """The real app on the disposable database, trusting the local test key."""
-    app = create_app(Settings.model_validate({**BASE, **settings, "database_url": urls.api}))
+    app = create_app(
+        Settings.model_validate(
+            {
+                **BASE,
+                "suppression_hash_key": SUPPRESSION_KEY.decode(),
+                **settings,
+                "database_url": urls.api,
+            }
+        )
+    )
     jwks = httpx.Client(
         transport=httpx.MockTransport(
             lambda _: httpx.Response(200, json={"keys": [signing_key.jwk()]})

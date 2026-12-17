@@ -341,7 +341,7 @@ export interface paths {
         };
         /**
          * List consent history
-         * @description Append-only consent and opt-out events for this contact, newest first.
+         * @description Append-only consent and opt-out events for this contact, newest first. The scope filter returns the events for that purpose and the revocations stored as ALL, which apply to every purpose.
          */
         get: operations["list_consent"];
         put?: never;
@@ -1391,7 +1391,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
-            description?: string;
+            description?: string | null;
         };
         GroupMembers: {
             contact_ids: string[];
@@ -1414,8 +1414,11 @@ export interface components {
             id: string;
             /** @enum {string} */
             action: "GRANTED" | "REVOKED";
-            /** @enum {string} */
-            scope: "APPOINTMENT" | "ORDER_UPDATE" | "CUSTOMER_CARE" | "CONSENTED_MARKETING";
+            /**
+             * @description A revocation always covers every purpose and is stored as ALL.
+             * @enum {string}
+             */
+            scope: "ALL" | "APPOINTMENT" | "ORDER_UPDATE" | "CUSTOMER_CARE" | "CONSENTED_MARKETING";
             source: string;
             evidence_ref?: string | null;
             /** Format: date-time */
