@@ -31,6 +31,8 @@ const MESSAGES: Record<string, string> = {
   ACCOUNT_IN_USE: 'Phone number ID ini sudah terhubung. Periksa kembali ID-nya.',
   ACCOUNT_NOT_ALLOWED:
     'Dalam mode uji, hanya akun uji yang dikonfigurasi di server yang dapat dihubungkan.',
+  ACCOUNT_MODE_MISMATCH:
+    'Akun ini milik mode lain (simulasi atau uji Meta), jadi tidak dapat diproses dalam mode aplikasi saat ini.',
   ACCOUNT_DISCONNECTED: 'Hubungkan kembali akun ini sebelum memvalidasinya.',
   ACCOUNT_NOT_CONNECTED: 'Hubungkan dan validasi akun WhatsApp sebelum mengajukan template.',
   UNKNOWN_ACCOUNT: 'Akun WhatsApp ini tidak ada di workspace ini.',

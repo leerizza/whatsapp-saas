@@ -8,6 +8,8 @@ Rules this module keeps (TDD 6, D8):
 - Fresh records are checked immediately before a send: account status and consent.
 - A job is finished only by the lease holder: `attempts` acts as a fencing token, so a
   worker whose lease expired cannot overwrite the work of the worker that took over.
+- An adapter works only for accounts of its own mode: a simulated answer is never recorded
+  for a real account, nor the other way round.
 """
 
 import logging
@@ -64,6 +66,9 @@ class Job:
     tenant_id: UUID
     kind: str
     attempts: int
+
+
+WRONG_MODE = "ACCOUNT_MODE"  # the account belongs to another messaging mode
 
 
 class Retry(Exception):
@@ -177,13 +182,17 @@ class OutboxWorker:
         with self._database.worker_transaction(job.tenant_id) as connection:
             row = _row(
                 connection,
-                "SELECT a.id, a.waba_id, a.phone_number_id, a.status FROM app.outbox_jobs j"
+                "SELECT a.id, a.waba_id, a.phone_number_id, a.status, a.mode"
+                " FROM app.outbox_jobs j"
                 " JOIN app.whatsapp_accounts a ON a.tenant_id = j.tenant_id AND a.id = j.account_id"
                 " WHERE j.id = :id",
                 id=job.id,
             )
             if row is None or row["status"] == "DISCONNECTED":
                 self._finish(connection, job, "DONE")
+                return
+            if row["mode"] != self._adapter.mode:
+                self._finish(connection, job, "FAILED", WRONG_MODE)
                 return
         check = self._adapter.validate_account(
             Account(row["waba_id"], row["phone_number_id"], row["status"])
@@ -210,7 +219,7 @@ class OutboxWorker:
                 connection,
                 "SELECT v.id AS version_id, v.status, v.submission, v.components, v.category,"
                 " t.id AS template_id, t.name, t.language, t.archived_at, a.waba_id,"
-                " a.phone_number_id, a.status AS account_status"
+                " a.phone_number_id, a.status AS account_status, a.mode"
                 " FROM app.outbox_jobs j"
                 " JOIN app.template_versions v"
                 " ON v.tenant_id = j.tenant_id AND v.id = j.template_version_id"
@@ -233,10 +242,13 @@ class OutboxWorker:
                     set_submission(connection, row["version_id"], None)
                 self._finish(connection, job, "DONE", "nothing to submit")
                 return
-            if row["account_status"] != "CONNECTED":
+            if row["account_status"] != "CONNECTED" or row["mode"] != self._adapter.mode:
                 # Never sent, so it is a plain draft that can be submitted again.
                 set_submission(connection, row["version_id"], None)
-                self._finish(connection, job, "DONE", "ACCOUNT_" + row["account_status"])
+                if row["mode"] != self._adapter.mode:
+                    self._finish(connection, job, "FAILED", WRONG_MODE)
+                else:
+                    self._finish(connection, job, "DONE", "ACCOUNT_" + row["account_status"])
                 return
             live = live_version(connection, row["template_id"])
             set_submission(connection, row["version_id"], "SENDING")
@@ -294,7 +306,7 @@ class OutboxWorker:
         with self._database.worker_transaction(job.tenant_id) as connection:
             row = _row(
                 connection,
-                "SELECT a.id, a.waba_id, a.phone_number_id, a.status, now() AS read_at"
+                "SELECT a.id, a.waba_id, a.phone_number_id, a.status, a.mode, now() AS read_at"
                 " FROM app.outbox_jobs j JOIN app.whatsapp_accounts a"
                 " ON a.tenant_id = j.tenant_id AND a.id = j.account_id"
                 " WHERE j.id = :id",
@@ -302,6 +314,9 @@ class OutboxWorker:
             )
             if row is None or row["status"] == "DISCONNECTED":
                 self._finish(connection, job, "DONE")
+                return
+            if row["mode"] != self._adapter.mode:
+                self._finish(connection, job, "FAILED", WRONG_MODE)
                 return
         found = self._adapter.list_templates(
             Account(row["waba_id"], row["phone_number_id"], row["status"])
@@ -359,7 +374,8 @@ class OutboxWorker:
             row = _row(
                 connection,
                 "SELECT m.id, m.status, m.payload, m.contact_id, m.account_id,"
-                " a.waba_id, a.phone_number_id, a.status AS account_status, c.phone_e164"
+                " a.waba_id, a.phone_number_id, a.status AS account_status, a.mode,"
+                " c.phone_e164"
                 " FROM app.outbox_jobs j"
                 " JOIN app.messages m ON m.tenant_id = j.tenant_id AND m.id = j.message_id"
                 " JOIN app.whatsapp_accounts a ON a.tenant_id = m.tenant_id AND a.id = m.account_id"
@@ -383,6 +399,10 @@ class OutboxWorker:
                 self._close_attempt(connection, message_id, open_attempt, "UNKNOWN", "LEASE")
                 self._set_status(connection, message_id, "UNKNOWN", "LEASE_EXPIRED")
                 self._finish(connection, job, "DONE", "lease expired after an attempt")
+                return None
+            if row["mode"] != self._adapter.mode:
+                self._set_status(connection, message_id, "SKIPPED", WRONG_MODE)
+                self._finish(connection, job, "DONE")
                 return None
             if row["account_status"] != "CONNECTED":
                 self._set_status(

@@ -12,7 +12,9 @@ from sqlalchemy import text
 from app.core.config import Settings
 from app.core.suppression import identifier_hash
 from app.db.session import Database
+from app.integrations.whatsapp.base import MessagingAdapter
 from app.integrations.whatsapp.meta_test import MetaTestAdapter, MetaTestConfig
+from app.integrations.whatsapp.mock import MockAdapter
 from app.workers.outbox import OutboxWorker
 from app.workers.send_test import Refused, Request, phrase, record, wait
 from tests.integration.conftest import SUPPRESSION_KEY, Urls, World
@@ -57,6 +59,21 @@ def connected_account(
     return UUID(str(account_id))
 
 
+AVAILABLE = {"can_send_message": "AVAILABLE"}
+
+
+def meta_says(settings: Settings, health: Any) -> MetaTestAdapter:
+    """The META_TEST adapter in front of a fake Meta that only answers health checks."""
+
+    def answer(call: httpx.Request) -> httpx.Response:
+        assert call.method == "GET"
+        return httpx.Response(200, json={"health_status": health})
+
+    return MetaTestAdapter(
+        MetaTestConfig.from_settings(settings), httpx.Client(transport=httpx.MockTransport(answer))
+    )
+
+
 def approve(request: Request) -> Any:
     prompts: list[str] = []
 
@@ -76,12 +93,20 @@ def messages(admin: psycopg.Connection, tenant: UUID) -> int:
 
 
 def refuse(
-    database: Database, settings: Settings, request: Request, admin: psycopg.Connection
+    database: Database,
+    settings: Settings,
+    request: Request,
+    admin: psycopg.Connection,
+    health: Any = AVAILABLE,
 ) -> str:
     before = messages(admin, request.workspace_id)
-    confirm, _ = approve(request)
+    confirm, prompts = approve(request)
+    adapter: MessagingAdapter = (
+        meta_says(settings, health) if settings.messaging_mode == "META_TEST" else MockAdapter()
+    )
     with pytest.raises(Refused) as refused:
-        record(database, settings, request, confirm)
+        record(database, settings, request, adapter, confirm)
+    assert prompts == []  # refused before approval is asked
     assert messages(admin, request.workspace_id) == before
     return str(refused.value)
 
@@ -127,7 +152,7 @@ def test_refused_without_typed_approval(
             return given
 
         with pytest.raises(Refused, match="Not approved"):
-            record(database, settings, request, confirm)
+            record(database, settings, request, meta_says(settings, AVAILABLE), confirm)
     assert messages(admin, world.ani_tenant) == 0
     assert "REAL WhatsApp message" in prompts[0] and TO in prompts[0]
 
@@ -158,7 +183,7 @@ def test_approved_send_goes_through_the_worker_once(
     connected_account(database, world, phone_number_id)
     request = Request(world.ani_tenant, TO)
     confirm, prompts = approve(request)
-    message_id = record(database, settings, request, confirm)
+    message_id = record(database, settings, request, meta_says(settings, AVAILABLE), confirm)
     assert len(prompts) == 1
 
     calls: list[httpx.Request] = []
@@ -232,3 +257,65 @@ def test_a_provider_block_is_found_by_validation_and_explained(
     reason = refuse(database, settings, Request(world.ani_tenant, TO), admin)
     assert "RESTRICTED" in reason
     assert "WABA 141006" in reason and "payment method" in reason
+
+
+def test_a_stale_connected_status_does_not_allow_a_send(
+    database: Database,
+    world: World,
+    settings: Settings,
+    phone_number_id: str,
+    admin: psycopg.Connection,
+) -> None:
+    """Meta is asked right before approval, and its answer replaces the stored status."""
+    account_id = connected_account(database, world, phone_number_id)
+    blocked = {
+        "can_send_message": "BLOCKED",
+        "entities": [
+            {
+                "entity_type": "BUSINESS",
+                "can_send_message": "BLOCKED",
+                "errors": [{"error_code": 141010}],
+            }
+        ],
+    }
+    reason = refuse(database, settings, Request(world.ani_tenant, TO), admin, blocked)
+    assert "BUSINESS 141010" in reason and "business verification" in reason
+    stored = admin.execute(
+        "SELECT status FROM app.whatsapp_accounts WHERE id = %s", (account_id,)
+    ).fetchone()
+    assert stored == ("RESTRICTED",)
+
+
+def test_the_mock_worker_never_answers_for_a_real_account(
+    database: Database,
+    world: World,
+    settings: Settings,
+    phone_number_id: str,
+    admin: psycopg.Connection,
+) -> None:
+    """In MOCK, a META_TEST account is neither validated, synced nor sent from."""
+    account_id = connected_account(database, world, phone_number_id)
+    request = Request(world.ani_tenant, TO)
+    confirm, _ = approve(request)
+    message_id = record(database, settings, request, meta_says(settings, AVAILABLE), confirm)
+    admin.execute(
+        "UPDATE app.whatsapp_accounts SET status = 'RESTRICTED' WHERE id = %s", (account_id,)
+    )
+    for kind in ("VALIDATE_ACCOUNT", "SYNC_TEMPLATES"):
+        admin.execute(
+            "INSERT INTO app.outbox_jobs (tenant_id, kind, account_id, dedup_key)"
+            " VALUES (%s, %s, %s, %s)",
+            (world.ani_tenant, kind, account_id, f"{kind}:{account_id}"),
+        )
+    mock = MockAdapter()
+    drain(OutboxWorker(database, mock, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0))
+    assert str(message_id) not in [sent.message_id for sent in mock.sent]
+    assert wait(database, request, message_id, timeout=0) == ("SKIPPED", "ACCOUNT_MODE")
+    stored = admin.execute(
+        "SELECT status FROM app.whatsapp_accounts WHERE id = %s", (account_id,)
+    ).fetchone()
+    assert stored == ("RESTRICTED",)
+    jobs = admin.execute(
+        "SELECT state, last_error FROM app.outbox_jobs WHERE account_id = %s", (account_id,)
+    ).fetchall()
+    assert jobs == [("FAILED", "ACCOUNT_MODE")] * 2

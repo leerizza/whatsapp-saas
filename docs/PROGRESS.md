@@ -240,6 +240,19 @@ Audit of `main` from a Windows workstation that reaches the repository over a WS
 | GitHub Actions on `main` after #14 | PASS | Confirmed later the same day once `gh` was available: run 49613521962 on `main`, success. Runs 49742882144 (#15) and 49754637444 (#16) are also green |
 | Browser tests for the #14 change | PASS in CI | They never ran locally, because the stack was in META_TEST; the green `integration` job on `main` runs them in MOCK |
 
+### Account mode guard and live check before a test send: 17 December 2026 (macOS)
+Defect: validating a META_TEST account while the server ran in MOCK stored the simulated answer, CONNECTED, although Meta reported the account BLOCKED. `make send-test` trusted that status. In MOCK the worker would also have recorded simulated sends, submissions and syncs for a real account.
+
+Now the worker handles only accounts of its own mode (message SKIPPED, job FAILED, draft released, code `ACCOUNT_MODE`), the API answers 409 `ACCOUNT_MODE_MISMATCH` to validate, submit and sync, and `make send-test` asks Meta for its health right before asking for approval. A block is stored as RESTRICTED and shown with its reason. No schema or contract change.
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract | `make check` | PASS |
+| Backend unit, integration, frontend | `pytest`, `pytest tests/integration` (MOCK, no META_* values), `npm test` | PASS, 118, 154 (3 new) and 24 |
+| Mutation checks | 4 guards disabled one at a time | Each made a test FAIL; restored |
+| Browser tests | `make e2e` | CI only |
+| Live Meta health, read-only | one GET per check, 17 December 2026 | WABA now AVAILABLE, payment resolved; BUSINESS still BLOCKED by 141010 (verification) and 131000 (profile). No message sent; UAT-021 stays BLOCKED |
+
 ### Sprint 1 exit against the roadmap
 | Deliverable | State |
 |---|---|

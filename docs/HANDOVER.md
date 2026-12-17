@@ -34,7 +34,7 @@ These steps need the owner. Steps 1 and 2 were done locally and one approved sen
 1. Get authorized Meta test resources, then set every `META_*` value in `.env` and set `MESSAGING_MODE=META_TEST`. Never commit these values. Set `META_GRAPH_API_VERSION` only after checking it against Meta's changelog.
 2. Run `make up`. Then, on the Integrations page, connect the configured test account and validate it until it is CONNECTED.
 3. Point the Meta webhook at a reachable HTTPS address of `/webhooks/whatsapp`. Locally this needs a tunnel, which is not set up.
-4. Run `make send-test` and type the approval phrase. The command reports acceptance, and delivery arrives later by webhook.
+4. Run `make send-test` and type the approval phrase. It asks Meta first and refuses while the account is blocked. The command reports acceptance, and delivery arrives later by webhook.
 5. Record the provider message ID and the status events in `PROGRESS.md`. Then repeat the UAT-020 scan with the META_* secrets set.
 
 ## 4. Decisions to revisit

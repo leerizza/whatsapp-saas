@@ -195,7 +195,7 @@ class SqlTemplateRepository:
 
     def account_is_usable(self, account_id: UUID) -> Row | None:
         return self._row(
-            "SELECT id, status FROM app.whatsapp_accounts WHERE id = :id", id=account_id
+            "SELECT id, status, mode FROM app.whatsapp_accounts WHERE id = :id", id=account_id
         )
 
     def _enqueue(self, sql: str, tenant_id: UUID, dedup_key: str, **params: Any) -> UUID:

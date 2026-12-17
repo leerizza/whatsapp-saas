@@ -4,14 +4,16 @@ It refuses unless every condition holds:
 - MESSAGING_MODE is META_TEST and the META_TEST settings are complete;
 - TO is in META_TEST_RECIPIENT_ALLOWLIST;
 - the workspace has the configured test account, in META_TEST mode and CONNECTED;
+- Meta, asked at that moment, reports that the account can send (D17). Any other answer is
+  stored as the account's status;
 - the recipient never opted out (no revocation, no suppression);
 - the person running it types the confirmation phrase at a terminal. There is no flag to
   skip this: each run needs the owner's explicit approval.
 
-It does not call Meta itself. It records the contact, the owner's approval as consent
-evidence, the message and a SEND_MESSAGE job; the outbox worker then sends it with the
-usual checks, committing the attempt before the call (D8). The command waits for the
-outcome and reports it. Acceptance is reported as acceptance, never as delivery.
+It only reads that status from Meta and never sends by itself. It records the contact, the
+owner's approval as consent evidence, the message and a SEND_MESSAGE job; the outbox worker
+then sends it with the usual checks, committing the attempt before the call (D8). The command
+waits for the outcome and reports it. Acceptance is reported as acceptance, never as delivery.
 """
 
 import argparse
@@ -22,18 +24,21 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
+import httpx
 from sqlalchemy import Connection, text
 
 from app.core.config import Settings, get_settings
 from app.core.suppression import identifier_hash
 from app.db.session import Database, build_engine
+from app.integrations.whatsapp import build_adapter
+from app.integrations.whatsapp.base import Account, MessagingAdapter
 
 DEFAULT_TEMPLATE = "hello_world"  # Meta's sample template on test numbers
 DEFAULT_LANGUAGE = "en_US"
 
 
 class Refused(Exception):
-    """A condition for the test send does not hold. Nothing was recorded."""
+    """A condition for the test send does not hold. No message was recorded."""
 
 
 @dataclass(frozen=True)
@@ -73,13 +78,13 @@ def _explain(reason: str | None) -> str:
     if not reason:
         return ""
     hints = [f"{code}: {hint}" for code, hint in HINTS.items() if code in reason]
-    return f" Last validation: {reason}." + (f" Fix in Meta: {'; '.join(hints)}." if hints else "")
+    return f" Reported by Meta: {reason}." + (f" Fix in Meta: {'; '.join(hints)}." if hints else "")
 
 
-def _account(connection: Connection, phone_number_id: str) -> UUID:
+def _account(connection: Connection, phone_number_id: str) -> tuple[UUID, str]:
     row = connection.execute(
         text(
-            "SELECT id, status FROM app.whatsapp_accounts"
+            "SELECT id, status, waba_id FROM app.whatsapp_accounts"
             " WHERE mode = 'META_TEST' AND phone_number_id = :p"
         ),
         {"p": phone_number_id},
@@ -97,7 +102,29 @@ def _account(connection: Connection, phone_number_id: str) -> UUID:
         raise Refused(
             f"The test account is {row[1]}; validate it until it is CONNECTED.{_explain(reason)}"
         )
-    return UUID(str(row[0]))
+    return UUID(str(row[0])), str(row[2])
+
+
+def check_with_provider(
+    database: Database,
+    adapter: MessagingAdapter,
+    workspace_id: UUID,
+    account_id: UUID,
+    account: Account,
+) -> None:
+    """The stored status is only as fresh as the last validation, so Meta is asked again."""
+    check = adapter.validate_account(account)
+    if check.status == "CONNECTED":
+        return
+    with database.worker_transaction(workspace_id) as connection:
+        connection.execute(
+            text(
+                "UPDATE app.whatsapp_accounts SET status = :status, last_verified_at = now(),"
+                " updated_at = now() WHERE id = :id AND status <> 'DISCONNECTED'"
+            ),
+            {"status": check.status, "id": account_id},
+        )
+    raise Refused(f"Meta does not allow sending now: {check.status}.{_explain(check.reason)}")
 
 
 def _opted_out(connection: Connection, key: bytes, to: str, contact_id: object) -> bool:
@@ -122,17 +149,25 @@ def record(
     database: Database,
     settings: Settings,
     request: Request,
+    adapter: MessagingAdapter,
     confirm: Callable[[str], str],
 ) -> UUID:
     """Checks everything, asks for approval, then records the send. Returns our message ID."""
     phone_number_id, key = check_settings(settings, request)
     with database.worker_transaction(request.workspace_id) as connection:
-        _account(connection, phone_number_id)
+        account_id, waba_id = _account(connection, phone_number_id)
         contact = connection.execute(
             text("SELECT id FROM app.contacts WHERE phone_e164 = :p"), {"p": request.to}
         ).scalar()
         if _opted_out(connection, key, request.to, contact):
             raise Refused("The recipient opted out. An opt-out is never overridden.")
+    check_with_provider(
+        database,
+        adapter,
+        request.workspace_id,
+        account_id,
+        Account(waba_id=waba_id, phone_number_id=phone_number_id, status="CONNECTED"),
+    )
     expected = phrase(request)
     answer = confirm(
         "This sends a REAL WhatsApp message through Meta (META_TEST).\n"
@@ -147,7 +182,7 @@ def record(
     approval = uuid4()
     with database.worker_transaction(request.workspace_id) as connection:
         # Checked again inside the writing transaction: the state may have changed.
-        account_id = _account(connection, phone_number_id)
+        account_id, _ = _account(connection, phone_number_id)
         contact = connection.execute(
             text("SELECT id FROM app.contacts WHERE phone_e164 = :p FOR UPDATE"),
             {"p": request.to},
@@ -245,7 +280,10 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - terminal w
     database = Database(build_engine(settings.database_url.get_secret_value()))
     request = Request(args.workspace, args.to, args.template, args.language)
     try:
-        message_id = record(database, settings, request, input)
+        # Outside META_TEST the settings check refuses before this adapter is used.
+        with httpx.Client() as http:
+            adapter = build_adapter(settings, http)
+            message_id = record(database, settings, request, adapter, input)
     except Refused as exc:
         print(f"Refused: {exc}", file=sys.stderr)
         database.dispose()
