@@ -403,6 +403,56 @@ def test_a_submitted_version_carries_the_provider_id(database: Database, world: 
         )
 
 
+def test_a_refused_version_needs_no_provider_id(database: Database, world: World) -> None:
+    """A refusal is the provider's verdict on this wording and carries no ID (0004)."""
+    account = add_account(database, world.ani, world.ani_tenant)
+    version = add_template_version(database, world.ani, world.ani_tenant, account)
+    with database.transaction(world.ani, world.ani_tenant) as connection:
+        assert (
+            connection.execute(
+                text(
+                    "UPDATE app.template_versions SET status = 'REJECTED',"
+                    " provider_status_raw = 'MOCK: wording not allowed' WHERE id = :id"
+                ),
+                {"id": version},
+            ).rowcount
+            == 1
+        )
+
+
+def test_the_endpoints_may_rewrite_a_draft_and_record_a_sync(
+    database: Database, world: World
+) -> None:
+    """The column grants 0004 widened: a draft's wording, and what a sync discovers."""
+    account = add_account(database, world.ani, world.ani_tenant)
+    version = add_template_version(database, world.ani, world.ani_tenant, account)
+    with database.transaction(world.ani, world.ani_tenant) as connection:
+        assert (
+            connection.execute(
+                text(
+                    "UPDATE app.template_versions SET components = CAST('[]' AS jsonb),"
+                    " updated_at = now() WHERE id = :id"
+                ),
+                {"id": version},
+            ).rowcount
+            == 1
+        )
+        template = scalar(
+            connection,
+            "SELECT template_id FROM app.template_versions WHERE id = :id",
+            id=version,
+        )
+        connection.execute(
+            text(
+                "INSERT INTO app.template_versions (tenant_id, template_id, version, components,"
+                " status, provider_template_id, provider_status_raw, synced_at)"
+                " VALUES (:tenant, :template, 2, CAST('[]' AS jsonb), 'APPROVED', 'prov-1',"
+                " 'APPROVED', now())"
+            ),
+            {"tenant": world.ani_tenant, "template": template},
+        )
+
+
 def test_the_outbox_accepts_the_new_kinds_with_their_own_reference(
     database: Database, world: World, members: Members
 ) -> None:
