@@ -4,7 +4,7 @@
 | Documentation baseline v1.2 | Complete | Decisions D1–D10; OpenAPI validator PASS |
 | Sprint 0 Foundation | **COMPLETE** | All required checks pass on macOS and CI; PRs #1–#3 merged on the owner's instruction. Log below |
 | Sprint 1 Messaging core | **COMPLETE** | PRs #4, #6, #7, #9, #10, #11, #12 (close-out, `b5c59a0`) and #14 (validation fix, `808f8a4`) are merged into `main`. UAT-021 BLOCKED (Meta account blocked, webhook not connected), recorded as the roadmap allows. Log below |
-| Sprint 2 Contacts/templates | **IN_PROGRESS** | Plan approved by the owner on 16 December 2026. Contract v1.3.0 (D18) is the first PR; no application code yet. Log below |
+| Sprint 2 Contacts/templates | **IN_PROGRESS** | Plan approved by the owner on 16 December 2026. Contract v1.3.2 (D18), migration 0003 (D19) and the contact, group and consent endpoints are merged or green: PRs #16, #17 and #18. Import, templates and the pages remain. Log below |
 | Sprint 3–5 | NOT_STARTED | none |
 | Production / billing | NOT_AUTHORIZED | none |
 
@@ -310,6 +310,8 @@ Adds exactly the Sprint 2 additions that `DECISIONS.md` listed as missing, recor
 ### Changed files
 Contract branch: `docs/API_CONTRACT.yaml`, `docs/STATIC_VALIDATION.txt`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `frontend/src/types/api.ts`.
 
+Contacts branch (PR #18): `backend/app/api/deps.py`, `backend/app/api/routes/contacts.py`, `backend/app/api/routes/groups.py`, `backend/app/core/consent.py`, `backend/app/main.py`, `backend/app/repositories/contacts.py`, `backend/app/schemas/contacts.py`, `backend/app/services/accounts.py`, `backend/app/services/contacts.py`, `backend/app/services/idempotency.py`, `backend/tests/integration/conftest.py`, `backend/tests/integration/test_contacts_api.py`, `backend/tests/unit/test_api.py`, `docs/API_CONTRACT.yaml`, `docs/STATIC_VALIDATION.txt`, `docs/PROGRESS.md`, `frontend/src/types/api.ts`.
+
 Schema branch: `backend/alembic/versions/0003_contacts_templates.py`, `backend/tests/integration/test_contacts_schema.py`, `backend/tests/unit/test_migration_sql.py`, `docs/ERD.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md`.
 
 ### Migration 0003 (PR 2 of the plan)
@@ -368,8 +370,54 @@ Run 49756903482, every job green on commit `eed393e`.
 
 Migration 0003 therefore applies, downgrades and upgrades again on a disposable PostgreSQL, and the new policies behave as the tests describe. Mutation checks are still NOT_RUN: they need someone to disable one guard at a time locally, which needs the macOS stack.
 
+### Contacts, groups and consent: PR #18 (PR 3 of the plan)
+Branch `feat/sprint-2-contacts`, opened by the owner on 16 December 2026 and green on 17 December 2026. The fourteen contact, group and consent operations of the contract, on top of migration 0003.
+
+What the endpoints enforce:
+- Reads for owner, admin and operator; writes for owner and admin; an operator records an opt-out and nothing else, which is what the contract grants them; viewers reach none of it. The service checks the role and the 0003 policies check it again.
+- Consent is append-only. A grant names one purpose and carries evidence; a revocation covers every purpose and is stored as `ALL`. A future `occurred_at` is refused with 422 before the database trigger sees it, and a grant dated before an opt-out does not bring consent back.
+- An opt-out writes keyed-hash suppressions for every identifier the provider may reach the person by. Without the server key the request answers 503 and records nothing, rather than a revocation that dispatch cannot see.
+- An edit must carry the `ETag` it read: a stale revision answers 409 and changes nothing, a wildcard answers 422.
+- Creating a contact is not consent; no consent row is written.
+
+`app/core/consent.py` now holds the ordering that decides consent, used by the API and the outbox worker, and `app/services/idempotency.py` holds the replay rules, which the account service shares instead of keeping a copy.
+
+| Contract version | Change |
+|---|---|
+| 1.3.1 | `ConsentEvent.scope` gains `ALL`, which every revocation uses. Without it the history could not be returned at all. Found while writing the models, before any test ran |
+| 1.3.2 | `Group.description` becomes nullable, matching the nullable column and the optional input. The schema dates from v1.2.0 and nothing implemented it until now. Found by the contract check in CI |
+
+### Defects CI found in PR #18, and what they say about the local gates
+Three CI runs. `ruff`, `mypy` strict and the unit tests passed locally before each one, so none of these was visible without a database.
+
+| Run | Result | Cause |
+|---|---|---|
+| 49770537705 | 24 of 115 failed | psycopg has no adapter for a Python dict, so every contact write answered 500 once `custom_attributes` travelled with it. JSONB now travels as JSON text and is cast, as the webhook worker already did. Four more were the contract check refusing a group with no description |
+| 49966430609 | 3 of 115 failed | An opt-out answered 500: `new row violates row-level security policy for table "suppressions"`. The policy was right; `ON CONFLICT` needs a read policy on its target, and members have none by design. The duplicate is now caught in a savepoint instead, so a repeat keeps the first suppression and still answers 201 |
+| 49970417723 | PASS | A wrong expectation in the new test itself: the repeated opt-out makes the history four events, not three |
+
+### Results on PR #18, run 49970417723
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract, generated types | `make check` | PASS |
+| Unit and component tests | `make test` | PASS, 97 backend and 12 frontend |
+| Database, RLS, API against PostgreSQL | `make test-integration` | PASS, 115 (24 new contact, group and consent tests) |
+| Browser tests | `make e2e` | PASS, 4 of 4 |
+| Secret scan and dependency audit | `make scan` | PASS |
+
+### UAT status after PR #18
+| ID | Status | Evidence |
+|---|---|---|
+| UAT-004 | PASS (contact half) | `test_duplicates_and_a_repeated_key`: a repeated key with the same payload returns the same contact, a different payload gives 409, and a second contact with the same number gives `CONTACT_EXISTS`. The import half waits for PR 4 |
+| UAT-035 | PASS | `test_consent_grant_opt_out_and_history`: a future grant is refused and nothing is stored; a grant dated before the opt-out leaves the contact REVOKED |
+| UAT-002, UAT-031 | PASS (Sprint 2 part) | `test_role_matrix_for_contact_endpoints` over all fourteen operations and four roles, with no database change on a denial, and `test_another_workspace_cannot_reach_these_contacts` |
+| UAT-003, UAT-005 | NOT_STARTED | They belong to the import PR |
+| UAT-006, UAT-007 | PARTIAL | Consent state and template status are readable and enforced at the API; refusal at dispatch is Sprint 3 |
+
+Mutation checks for this PR are NOT_RUN: they need someone to disable one guard at a time on a local stack.
+
 ### Next approved task
-Run migration 0003 and its tests on the macOS stack, then PR 3 of the plan: the contact, group and consent endpoints. PR 3 needs D13 confirmed, because the opt-out words decide what an inbound stop records; PR 4 (import) additionally needs the file policy and private storage enabled.
+PR 4 of the plan: the import pipeline (upload, mapping, preview, commit). It is blocked until the owner approves the file policy and private storage is enabled in `supabase/config.toml`; see `HANDOVER.md` section 8. PR 5 (templates) and PR 6 (the Contacts and Templates pages with shadcn/ui, approved on 16 December 2026) are not blocked by it. D13 is still unconfirmed: the words work as implemented in Sprint 1, so confirming them changes a constant, not the schema.
 
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.
