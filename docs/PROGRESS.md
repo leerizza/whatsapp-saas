@@ -4,7 +4,7 @@
 | Documentation baseline v1.2 | Complete | Decisions D1–D10; OpenAPI validator PASS |
 | Sprint 0 Foundation | **COMPLETE** | All required checks pass on macOS and CI; PRs #1–#3 merged on the owner's instruction. Log below |
 | Sprint 1 Messaging core | **COMPLETE** | PRs #4, #6, #7, #9, #10, #11, #12 (close-out, `b5c59a0`) and #14 (validation fix, `808f8a4`) are merged into `main`. UAT-021 BLOCKED (Meta account blocked, webhook not connected), recorded as the roadmap allows. Log below |
-| Sprint 2 Contacts/templates | **IN_PROGRESS** | Plan approved by the owner on 16 December 2026. Contract, schema, contact and template endpoints are merged: PRs #16 to #19. The Contacts and Templates pages are in an open PR. Import remains, blocked on the file policy. Log below |
+| Sprint 2 Contacts/templates | **COMPLETE** | Contract (#16), schema (#17), contacts, groups and consent (#18), templates (#19), the pages (#20) and import (#24) are all green. UAT-003, 004, 005, 007 (in MOCK) and 035 pass. Mutation checks NOT_RUN. Log below |
 | Sprint 3–5 | NOT_STARTED | none |
 | Production / billing | NOT_AUTHORIZED | none |
 
@@ -325,6 +325,8 @@ Contract branch: `docs/API_CONTRACT.yaml`, `docs/STATIC_VALIDATION.txt`, `docs/D
 
 Contacts branch (PR #18): `backend/app/api/deps.py`, `backend/app/api/routes/contacts.py`, `backend/app/api/routes/groups.py`, `backend/app/core/consent.py`, `backend/app/main.py`, `backend/app/repositories/contacts.py`, `backend/app/schemas/contacts.py`, `backend/app/services/accounts.py`, `backend/app/services/contacts.py`, `backend/app/services/idempotency.py`, `backend/tests/integration/conftest.py`, `backend/tests/integration/test_contacts_api.py`, `backend/tests/unit/test_api.py`, `docs/API_CONTRACT.yaml`, `docs/STATIC_VALIDATION.txt`, `docs/PROGRESS.md`, `frontend/src/types/api.ts`.
 
+Import branch (PR #24): `backend/app/api/deps.py`, `backend/app/api/routes/imports.py`, `backend/app/core/config.py`, `backend/app/core/phone.py`, `backend/app/core/spreadsheet.py`, `backend/app/integrations/storage.py`, `backend/app/main.py`, `backend/app/repositories/imports.py`, `backend/app/schemas/imports.py`, `backend/app/services/imports.py`, `backend/app/workers/imports.py`, `backend/app/workers/outbox.py`, `backend/pyproject.toml`, `backend/uv.lock`, `backend/tests/integration/conftest.py`, `backend/tests/integration/test_imports_api.py`, `backend/tests/unit/test_import_reading.py`, `backend/tests/unit/test_api.py`, `compose.yaml`, `scripts/up.sh`, `supabase/config.toml`, `.env.example`, `docs/DECISIONS.md`, `docs/PROGRESS.md`.
+
 Templates branch (PR #19): `backend/alembic/versions/0004_template_writes.py`, `backend/alembic/versions/0005_template_submissions.py`, `backend/app/workers/templates.py`, `docs/ERD.md`, `backend/app/api/deps.py`, `backend/app/api/routes/templates.py`, `backend/app/integrations/whatsapp/{base,mock,meta_test}.py`, `backend/app/main.py`, `backend/app/repositories/templates.py`, `backend/app/schemas/templates.py`, `backend/app/services/templates.py`, `backend/app/workers/outbox.py`, `backend/tests/integration/test_contacts_schema.py`, `backend/tests/integration/test_templates_api.py`, `backend/tests/unit/test_api.py`, `backend/tests/unit/test_migration_sql.py`, `backend/tests/unit/test_whatsapp_adapters.py`, `docs/DECISIONS.md`, `docs/PROGRESS.md`.
 
 Schema branch: `backend/alembic/versions/0003_contacts_templates.py`, `backend/tests/integration/test_contacts_schema.py`, `backend/tests/unit/test_migration_sql.py`, `docs/ERD.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md`.
@@ -523,8 +525,54 @@ Adapted to D21 and corrected while doing so:
 
 Open: the template list cannot show an unknown submission after a reload, nor that a sync failed, because the contract has no field for either. The contact part was adapted and tested, not fully reviewed.
 
+### Contact import: PR #24 (PR 4 of the plan)
+Branch `feat/sprint-2-import`, green on 18 December 2026. The five import operations of the contract, with no migration: 0003 already created `import_jobs` and `import_job_errors` with their policies, and its column grants proved wide enough.
+
+The three items `HANDOVER.md` section 8 left open are settled as **D23** on the owner's instruction of 18 December 2026, using the figures the documents already carry: private storage on with one private bucket, a 10 MiB file cap (TDD section 4) and 30 days for raw files (SECURITY). The sweeper that enforces retention belongs to Sprint 5; this sprint records the policy and keeps the object key and digest a sweeper needs.
+
+What the path enforces:
+- The browser uploads to the API, never to storage, so no signed URL and no service key reaches a page. One byte past the limit is enough to refuse a file, so an oversized upload is never held in memory in full.
+- Nothing is parsed inside a request. A preview and a commit are queued for the outbox worker and answered 202 with the job in PROCESSING.
+- A preview is bound to the file digest, the mapping and the worksheet. A commit carries that version, and the worker re-reads the stored file and refuses to write when the digest no longer matches.
+- A number is never guessed: one without a country code is read with the region the mapping declared, and anything invalid for it becomes a row error naming its row.
+- A workbook is opened read-only with cached values, so no formula is evaluated and no macro runs. One that claims to unpack beyond 200 MiB is refused before it is read, and rows and columns are capped.
+- Importing is not consent: no consent row is written here, and an external reference that belongs to another contact becomes a row error rather than an overwrite.
+- Cell values are stored as read. A leading formula character is not stripped, because a phone number legitimately starts with a plus; neutralising those prefixes belongs to the export path in Sprint 4.
+
+New dependencies, each a pure-Python wheel checked on Python 3.14 before use because their classifiers stop earlier: `openpyxl` 3.1.5, `phonenumbers` 9.0.45, `python-multipart` 0.0.36 and the `types-openpyxl` stubs. The lockfile change is purely additive and was written with uv 0.13.15, the version CI pins; uv 0.11 on the workstation had downgraded the lock revision from 5 to 3, which was reverted.
+
+### What the CI runs found on PR #24
+| Run | Result | Cause |
+|---|---|---|
+| 50220611406, first attempt | FAIL before any test | `make up` could not start Supabase: the image registry answered `Rate exceeded` four times, and the half-started stack then left port 54322 bound. Infrastructure, not the branch; `checks` passed in the same run |
+| 50220611406, re-run | 1 of 169 failed | The test that proves a commit refuses a changed file replaced a stored object through `PrivateStorage.put`, which only creates: Supabase Storage answered 400. The product is right to create only, since every upload gets its own key, so the test now writes the replacement from outside the application with an upsert of its own |
+| 50244895600 | PASS | |
+
+### Results on PR #24, run 50244895600
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract, generated types | `make check` | PASS |
+| Unit and component tests | `make test` | PASS, 134 backend (16 new for reading files and mapping rows) and 24 frontend |
+| Database, RLS, API, worker and private storage | `make test-integration` | PASS, 169 (13 new import tests) |
+| Browser tests | `make e2e` | PASS, 5 of 5 |
+| Secret scan and dependency audit | `make scan` | PASS |
+
+### UAT status after PR #24
+| ID | Status | Evidence |
+|---|---|---|
+| UAT-003 | PASS | `test_uat_003_seven_hundred_rows_are_previewed_then_written`: the preview counts 700 rows as new with nothing written yet, and the commit inserts exactly 700. Not one of them arrives with a standing consent |
+| UAT-004 | PASS | Repeated rows are counted and written once; the same commit key answers identically without a second write; a later commit of the same import answers 409 |
+| UAT-005 | PASS | A missing name and an unreadable number become row errors naming their rows while the valid rows are still written; an empty file answers 422, one above 10 MiB answers 413, and a file with no header fails the job with a code rather than a quote of its content |
+| UAT-002, UAT-031 | PASS (import part) | `test_role_matrix_for_import_endpoints` over all five operations and four roles, with no database change on a denial, plus the cross-workspace 404 test |
+
+Sprint 2 is now complete: contacts, groups and consent (#18), templates (#19), the pages (#20) and import (#24), on the schema of #17 and the contract of #16.
+
+Mutation checks for this PR are NOT_RUN: they need someone to disable one guard at a time on a local stack.
+
 ### Next approved task
-PR 4 of the plan: the import pipeline (upload, mapping, preview, commit). It is blocked until the owner approves the file policy and private storage is enabled in `supabase/config.toml`; see `HANDOVER.md` section 8. PR 5 (templates) and PR 6 (the Contacts and Templates pages with shadcn/ui, approved on 16 December 2026) are not blocked by it. D13 is still unconfirmed: the words work as implemented in Sprint 1, so confirming them changes a constant, not the schema.
+Sprint 2b, the UI foundation sprint the roadmap now places before Sprint 3: design tokens (D22), the app shell, the shared components and a restyle of the pages that exist, with no API, schema or behaviour change. Its brief is `docs/roadmaps/WHATSAPP_SAAS_UI_UX_ROADMAP.md`, still marked not started, and it needs a plan the owner approves before implementation. Sprint 3 (the campaign engine) follows it.
+
+Still open and not blocked by either: the Meta test WABA is blocked, so UAT-021 stays BLOCKED and template submission and sync are proven only in MOCK; D13 (the opt-out words) is unconfirmed, which changes a constant rather than the schema; and retention has a recorded policy but no sweeper until Sprint 5.
 
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

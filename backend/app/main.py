@@ -13,6 +13,7 @@ from app.api.routes import (
     contacts,
     groups,
     health,
+    imports,
     me,
     templates,
     webhooks,
@@ -23,12 +24,15 @@ from app.core.errors import install_error_handlers
 from app.core.logging import CorrelationMiddleware, configure_logging
 from app.core.security import JwksCache, TokenVerifier
 from app.db.session import Database, build_engine
+from app.integrations.storage import build_storage
 from app.repositories.accounts import SqlAccountUnitOfWork
 from app.repositories.contacts import SqlContactUnitOfWork
+from app.repositories.imports import SqlImportUnitOfWork
 from app.repositories.templates import SqlTemplateUnitOfWork
 from app.repositories.workspaces import SqlUnitOfWork
 from app.services.accounts import AccountService
 from app.services.contacts import ContactService
+from app.services.imports import ImportService
 from app.services.templates import TemplateService
 from app.services.webhooks import WebhookConfig, WebhookReceiver
 from app.services.workspaces import WorkspaceService
@@ -73,6 +77,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         SqlContactUnitOfWork(database), _secret(settings.suppression_hash_key)
     )
     app.state.templates = TemplateService(SqlTemplateUnitOfWork(database), settings.messaging_mode)
+    app.state.imports = ImportService(
+        SqlImportUnitOfWork(database), build_storage(settings, http), settings.import_max_bytes
+    )
     app.state.webhooks = WebhookReceiver(
         database,
         WebhookConfig(
@@ -106,6 +113,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(me.router)
     app.include_router(workspaces.router)
     app.include_router(accounts.router)
+    app.include_router(imports.router)
     app.include_router(contacts.router)
     app.include_router(groups.router)
     app.include_router(templates.router)

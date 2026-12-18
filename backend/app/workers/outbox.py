@@ -12,6 +12,7 @@ Rules this module keeps (TDD 6, D8):
   for a real account, nor the other way round.
 """
 
+import hashlib
 import logging
 import random
 import signal
@@ -28,6 +29,7 @@ from sqlalchemy import Connection, text
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import Database, build_engine
+from app.integrations.storage import PrivateStorage, StorageUnavailable, build_storage
 from app.integrations.whatsapp import build_adapter
 from app.integrations.whatsapp.base import (
     Accepted,
@@ -43,6 +45,8 @@ from app.integrations.whatsapp.base import (
     TemplateUnknown,
     Unknown,
 )
+from app.services.imports import preview_version
+from app.workers.imports import fail_job, run_commit, run_preview
 from app.workers.inbound import StatusNotMatched, WebhookProcessor
 from app.workers.templates import (
     abandon_submission,
@@ -96,11 +100,13 @@ class OutboxWorker:
         adapter: MessagingAdapter,
         *,
         suppression_key: bytes,
+        storage: PrivateStorage | None = None,
         jitter: Callable[[float], float] = lambda delay: random.uniform(0, delay / 5),  # noqa: S311
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._database = database
         self._adapter = adapter
+        self._storage = storage
         self._jitter = jitter
         self._clock = clock
         self._inbound = WebhookProcessor(suppression_key)
@@ -110,6 +116,8 @@ class OutboxWorker:
             "PROCESS_WEBHOOK": self._process_webhook,
             "SUBMIT_TEMPLATE": self._submit_template,
             "SYNC_TEMPLATES": self._sync_templates,
+            "PREVIEW_IMPORT": self._preview_import,
+            "COMMIT_IMPORT": self._commit_import,
         }
 
     # Claiming and finishing ---------------------------------------------------------
@@ -330,6 +338,71 @@ class OutboxWorker:
             skipped = record_sync(connection, job.tenant_id, row["id"], found, row["read_at"])
             summary = f"{len(found)} templates read, {skipped} skipped"
             self._finish(connection, job, "DONE", summary)
+
+    # Contact imports ----------------------------------------------------------------
+
+    def _import_job(self, job: Job) -> dict[str, Any] | None:
+        """The import this job points at, while it is still the one being processed."""
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            row = _row(
+                connection,
+                "SELECT i.id, i.object_key, i.file_sha256, i.mapping, i.worksheet, i.state,"
+                " i.counts FROM app.outbox_jobs j"
+                " JOIN app.import_jobs i ON i.tenant_id = j.tenant_id AND i.id = j.import_job_id"
+                " WHERE j.id = :id",
+                id=job.id,
+            )
+            if row is None or row["state"] != "PROCESSING":
+                # Previewed again, committed or gone: this job has nothing left to do.
+                self._finish(connection, job, "DONE", None if row is None else row["state"])
+                return None
+        return row
+
+    def _file_of(self, job: Job, row: dict[str, Any], expect_digest: bool) -> bytes | None:
+        """Reads the stored file. A missing store or a changed file fails the import, which
+        a person can start again, rather than leaving the job stuck in PROCESSING."""
+        reason: str | None = None
+        content = b""
+        if self._storage is None:
+            reason = "STORAGE_UNAVAILABLE"
+        else:
+            try:
+                content = self._storage.get(row["object_key"])
+            except StorageUnavailable:
+                reason = "STORAGE_UNAVAILABLE"
+        # A commit must write the file the preview described, nothing else.
+        if reason is None and expect_digest:
+            if hashlib.sha256(content).hexdigest() != row["file_sha256"]:
+                reason = "FILE_CHANGED"
+        if reason is None:
+            return content
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            fail_job(connection, row["id"], reason)
+            self._finish(connection, job, "DONE", reason)
+        return None
+
+    def _preview_import(self, job: Job) -> None:
+        row = self._import_job(job)
+        if row is None:
+            return
+        content = self._file_of(job, row, expect_digest=False)
+        if content is None:
+            return
+        version = preview_version(row["file_sha256"], dict(row["mapping"]), row["worksheet"])
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            run_preview(connection, job.tenant_id, row, content, version)
+            self._finish(connection, job, "DONE")
+
+    def _commit_import(self, job: Job) -> None:
+        row = self._import_job(job)
+        if row is None:
+            return
+        content = self._file_of(job, row, expect_digest=True)
+        if content is None:
+            return
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            run_commit(connection, job.tenant_id, row, content)
+            self._finish(connection, job, "DONE")
 
     # Sending ------------------------------------------------------------------------
 
@@ -564,6 +637,7 @@ def main() -> None:  # pragma: no cover - process wiring, exercised by `make up`
             database,
             build_adapter(settings, http),
             suppression_key=settings.suppression_hash_key.get_secret_value().encode(),
+            storage=build_storage(settings, http),
         )
         logger.info("outbox worker started", extra={"mode": settings.messaging_mode})
         while not stop.is_set():

@@ -160,6 +160,7 @@ class Api:
         workspace: str | None = None,
         params: dict[str, Any] | None = None,
         extra: dict[str, str] | None = None,
+        files: dict[str, tuple[str, bytes, str]] | None = None,
     ) -> httpx.Response:
         method, template, _ = operations()[operation_id]
         path = path or {}
@@ -173,7 +174,12 @@ class Api:
             headers["Idempotency-Key"] = key
         headers |= extra or {}
         response: httpx.Response = self.client.request(
-            method, template.format(**path), headers=headers, json=json, params=params
+            method,
+            template.format(**path),
+            headers=headers,
+            json=json,
+            params=params,
+            files=files,
         )
         assert_matches(operation_id, response)
         return response
@@ -206,6 +212,8 @@ def serve(urls: Urls, signing_key: SigningKey, **settings: Any) -> Iterator[Api]
             {
                 **BASE,
                 "suppression_hash_key": SUPPRESSION_KEY.decode(),
+                "supabase_url": os.environ.get("SUPABASE_URL"),
+                "supabase_service_role_key": os.environ.get("SUPABASE_SERVICE_ROLE_KEY"),
                 **settings,
                 "database_url": urls.api,
             }
