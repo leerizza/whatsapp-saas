@@ -115,6 +115,29 @@ def commit(api: Api, workspace: str, job_id: str, version: str, worker: OutboxWo
     return api.call("get_import", "owner", workspace=workspace, path={"id": job_id}).json()
 
 
+def tamper(object_key: str, content: bytes) -> None:
+    """Replaces a stored file from outside the application.
+
+    PrivateStorage.put only creates, which is what the application needs: every upload gets
+    its own key and nothing is ever overwritten. Replacing an object is therefore not a
+    product operation, and this test does it the way an outsider would.
+    """
+    base = required("SUPABASE_URL").rstrip("/")
+    key = required("SUPABASE_SERVICE_ROLE_KEY")
+    response = httpx.put(
+        f"{base}/storage/v1/object/contact-imports/{object_key}",
+        content=content,
+        headers={
+            "Authorization": f"Bearer {key}",
+            "apikey": key,
+            "Content-Type": "text/csv",
+            "x-upsert": "true",
+        },
+        timeout=30.0,
+    )
+    assert response.status_code in (200, 201), response.text
+
+
 def contacts(admin: psycopg.Connection, workspace: str) -> int:
     row = admin.execute(
         "SELECT count(*) FROM app.contacts WHERE tenant_id = %s", (workspace,)
@@ -306,7 +329,6 @@ def test_a_commit_refuses_a_file_that_changed_in_storage(
     api: Api,
     workspace: str,
     worker: OutboxWorker,
-    storage: PrivateStorage,
     admin: psycopg.Connection,
 ) -> None:
     job = upload(api, workspace, csv_file("Nama,Telepon,Label", *synthetic(2)))
@@ -315,7 +337,7 @@ def test_a_commit_refuses_a_file_that_changed_in_storage(
         "SELECT object_key FROM app.import_jobs WHERE id = %s", (job["id"],)
     ).fetchone()
     assert key is not None
-    storage.put(key[0], b"Nama,Telepon,Label\nPengganti,+628129999999,\n", "text/csv")
+    tamper(key[0], b"Nama,Telepon,Label\nPengganti,+628129999999,\n")
 
     committed = commit(api, workspace, job["id"], previewed["preview_version"], worker)
     # The commit writes the file the preview described or nothing at all.
