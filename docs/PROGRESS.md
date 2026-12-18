@@ -570,7 +570,7 @@ Sprint 2 is now complete: contacts, groups and consent (#18), templates (#19), t
 Mutation checks for this PR are NOT_RUN: they need someone to disable one guard at a time on a local stack.
 
 ### Next approved task
-Sprint 2b, the UI foundation sprint the roadmap now places before Sprint 3: design tokens (D22), the app shell, the shared components and a restyle of the pages that exist, with no API, schema or behaviour change. Its brief is `docs/roadmaps/WHATSAPP_SAAS_UI_UX_ROADMAP.md`, still marked not started, and it needs a plan the owner approves before implementation. Sprint 3 (the campaign engine) follows it.
+The owner approves the phases in section 8 of `docs/roadmaps/WHATSAPP_SAAS_UI_UX_ROADMAP.md`, whose audit was written on 18 December 2026 against `main` = `e7f3e65`. It also names three decisions to settle first: approving D22, recording the token table of its section 3 as its own decision, and confirming that Penagihan stays out of the navigation until Phase 2. Then Sprint 2b runs in five pull requests: design tokens (D22), the app shell, the shared components and a restyle of the pages that exist, with no API, schema or behaviour change. Its brief is `docs/roadmaps/WHATSAPP_SAAS_UI_UX_ROADMAP.md`, still marked not started, and it needs a plan the owner approves before implementation. Sprint 3 (the campaign engine) follows it.
 
 Still open and not blocked by either: the Meta test WABA is blocked, so UAT-021 stays BLOCKED and template submission and sync are proven only in MOCK; D13 (the opt-out words) is unconfirmed, which changes a constant rather than the schema; and retention has a recorded policy but no sweeper until Sprint 5.
 
