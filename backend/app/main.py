@@ -72,7 +72,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.contacts = ContactService(
         SqlContactUnitOfWork(database), _secret(settings.suppression_hash_key)
     )
-    app.state.templates = TemplateService(SqlTemplateUnitOfWork(database))
+    app.state.templates = TemplateService(SqlTemplateUnitOfWork(database), settings.messaging_mode)
     app.state.webhooks = WebhookReceiver(
         database,
         WebhookConfig(

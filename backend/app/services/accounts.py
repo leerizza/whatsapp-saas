@@ -34,6 +34,10 @@ def _account(row: Row) -> Account:
     return Account(**{name: row[name] for name in Account.model_fields})
 
 
+def wrong_mode() -> ApiError:
+    return ApiError(409, "ACCOUNT_MODE_MISMATCH", "This account belongs to another messaging mode.")
+
+
 def _in_use() -> ApiError:
     return ApiError(409, "ACCOUNT_IN_USE", "This phone number ID is already connected.")
 
@@ -125,6 +129,8 @@ class AccountService:
                 raise ApiError(
                     409, "ACCOUNT_DISCONNECTED", "Connect the account again before validating it."
                 )
+            if row["mode"] != self._mode:
+                raise wrong_mode()
             job = accounts.enqueue_validation(tenant_id, account_id, f"validate:{account_id}:{key}")
             ack = Ack(id=job, status="QUEUED")
             workspace.audit(

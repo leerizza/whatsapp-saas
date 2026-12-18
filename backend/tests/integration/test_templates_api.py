@@ -846,3 +846,36 @@ def test_a_failed_sync_is_not_reported_as_done(
     ).json()["id"]
     scripted_worker.run_once()
     assert job_state(admin, job) == ("PENDING", "provider unreachable")
+
+
+def test_an_account_of_another_mode_is_refused(
+    api: Api, workspace: str, worker: OutboxWorker, adapter: MockAdapter, admin: psycopg.Connection
+) -> None:
+    account = connect_account(api, workspace, worker)
+    queued, waiting = create(api, workspace, account), create(api, workspace, account)
+    assert submit(api, workspace, queued["id"]).status_code == 202
+    admin.execute("UPDATE app.whatsapp_accounts SET mode = 'META_TEST' WHERE id = %s", (account,))
+    drain(worker)
+    # The worker refused what was already queued, and the draft is free again.
+    assert adapter.submitted == []
+    assert read(api, workspace, queued)["status"] == "DRAFT"
+    answers = [
+        submit(api, workspace, waiting["id"]),
+        api.call(
+            "sync_templates",
+            "owner",
+            workspace=workspace,
+            json={"account_id": account},
+            key=f"y-{uuid4()}",
+        ),
+        api.call(
+            "validate_account",
+            "owner",
+            workspace=workspace,
+            path={"id": account},
+            key=f"v-{uuid4()}",
+        ),
+    ]
+    assert [(answer.status_code, answer.json()["code"]) for answer in answers] == [
+        (409, "ACCOUNT_MODE_MISMATCH")
+    ] * 3

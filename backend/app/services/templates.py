@@ -17,6 +17,7 @@
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from typing import Literal
 from uuid import UUID
 
 from app.core.errors import ApiError, not_found
@@ -32,6 +33,7 @@ from app.repositories.workspaces import Row, WorkspaceRepository
 from app.schemas.accounts import Ack
 from app.schemas.templates import SyncInput, Template, TemplateInput
 from app.schemas.workspaces import Page, Role
+from app.services.accounts import wrong_mode
 from app.services.idempotency import claim, remember
 from app.services.workspaces import (
     IDEMPOTENCY_LIFETIME,
@@ -81,9 +83,11 @@ class TemplateService:
     def __init__(
         self,
         uow: TemplateUnitOfWork,
+        mode: Literal["MOCK", "META_TEST"],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._uow = uow
+        self._mode = mode
         self._clock = clock
 
     @contextmanager
@@ -231,6 +235,8 @@ class TemplateService:
                     " review or disabled. Sync the templates to see its current status.",
                 )
             account = templates.account_is_usable(row["account_id"])
+            if account is not None and account["mode"] != self._mode:
+                raise wrong_mode()
             if account is None or account["status"] != "CONNECTED":
                 raise ApiError(
                     409,
@@ -278,6 +284,8 @@ class TemplateService:
             account = templates.account_is_usable(data.account_id)
             if account is None:
                 raise _unknown_account()
+            if account["mode"] != self._mode:
+                raise wrong_mode()
             if account["status"] == "DISCONNECTED":
                 raise ApiError(
                     409, "ACCOUNT_DISCONNECTED", "Connect the account again before syncing."
