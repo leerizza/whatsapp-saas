@@ -63,8 +63,11 @@ enable_signup = false
 [realtime]
 enabled = false
 
+# Private buckets only. Uploaded contact files are reached by the API with the service
+# key and never by a browser (D23).
 [storage]
-enabled = false
+enabled = true
+file_size_limit = "10MiB"
 
 [edge_runtime]
 enabled = false

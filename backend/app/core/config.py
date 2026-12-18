@@ -36,6 +36,15 @@ class Settings(BaseSettings):
     # `make setup` generates one. Changing it orphans existing suppressions.
     suppression_hash_key: SecretStr | None = Field(default=None, min_length=32)
 
+    # Private storage for uploaded contact files (FR-05, D23). Server configuration only:
+    # the service key never leaves this process and no page ever receives a storage URL.
+    supabase_url: str | None = None
+    supabase_service_role_key: SecretStr | None = None
+    import_bucket: str = Field(default="contact-imports", min_length=1)
+    # 10 MiB and 30 days are the values TDD and SECURITY name (D23).
+    import_max_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)
+    import_retention_days: int = Field(default=30, ge=1)
+
     @field_validator("enable_production_send")
     @classmethod
     def production_send_is_disabled(cls, value: bool) -> bool:
@@ -65,6 +74,8 @@ class Settings(BaseSettings):
         "meta_test_phone_number_id",
         "meta_test_access_token",
         "suppression_hash_key",
+        "supabase_url",
+        "supabase_service_role_key",
         mode="before",
     )
     @classmethod

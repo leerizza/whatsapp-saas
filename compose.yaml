@@ -26,6 +26,11 @@ services:
       META_TEST_ACCESS_TOKEN: ${META_TEST_ACCESS_TOKEN:-}
       META_TEST_RECIPIENT_ALLOWLIST: ${META_TEST_RECIPIENT_ALLOWLIST:-}
       SUPPRESSION_HASH_KEY: ${SUPPRESSION_HASH_KEY:-}
+      # Private storage for uploaded contact files (D23). Inside a container the gateway
+      # is reached by host name, not by 127.0.0.1.
+      SUPABASE_URL: http://host.docker.internal:54321
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      IMPORT_BUCKET: ${IMPORT_BUCKET:-contact-imports}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
       interval: 5s
