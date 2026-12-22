@@ -2,11 +2,17 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Neutral slate with one teal accent (UI_UX_GUIDELINES). */
+/*
+ * Design tokens (D24, from docs/roadmaps/WHATSAPP_SAAS_UI_UX_ROADMAP.md section 3).
+ * Pages use these names only; src/styles/tokens.test.ts checks every contrast pair.
+ */
 @theme inline {
   --color-page: var(--page);
   --color-surface: var(--surface);
+  --color-primary: var(--primary);
+  --color-on-primary: var(--on-primary);
   --color-line: var(--line);
+  --color-line-soft: var(--line-soft);
   --color-ink: var(--ink);
   --color-muted: var(--muted);
   --color-accent: var(--accent);
@@ -16,13 +22,45 @@
   --color-on-notice: var(--on-notice);
 }
 
+@theme {
+  /* Self-hosted (@fontsource-variable/inter): no request to a font CDN. */
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  /* Only these sizes exist; Tailwind's defaults are removed so pages cannot drift. */
+  --text-*: initial;
+  --text-caption: 13px;
+  --text-caption--line-height: 1.5;
+  --text-body: 14px;
+  --text-body--line-height: 1.5;
+  --text-heading: 16px;
+  --text-heading--line-height: 1.3;
+  --text-title: 20px;
+  --text-title--line-height: 1.3;
+  --text-display: 24px;
+  --text-display--line-height: 1.3;
+
+  /* 6 px for controls, 8 px for cards and overlays; nothing larger. */
+  --radius-*: initial;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+
+  /* One elevation, for overlays only. */
+  --shadow-*: initial;
+  --shadow-overlay: 0 8px 24px rgb(0 0 0 / 0.16);
+}
+
 :root {
-  --page: #f8fafc;
+  --page: #f7f8f7;
   --surface: #ffffff;
-  --line: #64748b;
-  --ink: #0f172a;
-  --muted: #475569;
-  --accent: #0f766e;
+  --primary: #172a24;
+  --on-primary: #ffffff;
+  --ink: #252b29;
+  --muted: #51605a;
+  /* Inputs and focusable boundaries: 3:1 against page and surface. */
+  --line: #7c8b84;
+  /* Dividers and card borders that identify no control: decorative. */
+  --line-soft: #d9dedb;
+  --accent: #287d60;
   --on-accent: #ffffff;
   --danger: #b91c1c;
   --notice: #fef3c7;
@@ -31,23 +69,28 @@
 }
 
 .dark {
-  --page: #0f172a;
-  --surface: #1e293b;
-  --line: #94a3b8;
-  --ink: #f1f5f9;
-  --muted: #cbd5e1;
-  --accent: #5eead4;
-  --on-accent: #042f2e;
+  --page: #0f1714;
+  --surface: #172a24;
+  --primary: #0b110f;
+  --on-primary: #e9efec;
+  --ink: #e9efec;
+  --muted: #b2c2bb;
+  --line: #7b9389;
+  --line-soft: #2a3d36;
+  --accent: #5fd2a6;
+  --on-accent: #06251a;
   --danger: #fca5a5;
-  --notice: #451a03;
-  --on-notice: #fde68a;
+  --notice: #4a2a05;
+  --on-notice: #fde3a7;
   color-scheme: dark;
 }
 
 body {
   background: var(--page);
   color: var(--ink);
-  font-size: 14px;
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.5;
 }
 
 :focus-visible {

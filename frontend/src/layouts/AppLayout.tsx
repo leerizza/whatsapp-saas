@@ -44,7 +44,7 @@ export function AppLayout() {
             <NavLink
               key={to}
               to={to}
-              className="rounded-md px-3 py-2 aria-[current=page]:bg-accent aria-[current=page]:text-on-accent"
+              className="rounded-sm px-3 py-2 aria-[current=page]:bg-accent aria-[current=page]:text-on-accent"
             >
               {text}
             </NavLink>

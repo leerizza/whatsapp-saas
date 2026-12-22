@@ -46,7 +46,7 @@ export function ContactsPage() {
   const id = selectedWorkspace();
   return (
     <>
-      <h1 className="text-2xl font-semibold">Kontak</h1>
+      <h1 className="text-title font-semibold">Kontak</h1>
       {id ? (
         <Contacts workspaceId={id} />
       ) : (

@@ -1,7 +1,7 @@
 import { useId, type ComponentProps, type ReactNode } from 'react';
 
 const CONTROL =
-  'w-full rounded-md border border-line bg-surface px-3 py-2 text-ink aria-invalid:border-danger';
+  'w-full rounded-sm border border-line bg-surface px-3 py-2 text-ink aria-invalid:border-danger';
 
 export function Button({
   variant = 'primary',
@@ -16,7 +16,7 @@ export function Button({
   return (
     <button
       type="button"
-      className={`cursor-pointer rounded-md px-3 py-2 font-medium disabled:cursor-not-allowed disabled:opacity-60 ${styles} ${className}`}
+      className={`cursor-pointer rounded-sm px-3 py-2 font-medium disabled:cursor-not-allowed disabled:opacity-60 ${styles} ${className}`}
       {...props}
     />
   );
@@ -80,9 +80,9 @@ export function Card({ title, children }: { title: string; children: ReactNode }
   return (
     <section
       aria-labelledby={id}
-      className="space-y-4 rounded-lg border border-line/40 bg-surface p-4"
+      className="space-y-4 rounded-md border border-line/40 bg-surface p-4"
     >
-      <h2 id={id} className="text-base font-semibold">
+      <h2 id={id} className="text-heading font-semibold">
         {title}
       </h2>
       {children}
