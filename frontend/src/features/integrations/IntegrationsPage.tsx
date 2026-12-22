@@ -8,6 +8,7 @@ import { api, messageOf, unwrap, workspaceHeader, type Schemas } from '../../lib
 import { text } from '../auth/useSubmit';
 import { meQuery, ROLE_NAMES, selectedWorkspace, workspaceQuery } from '../workspaces/queries';
 import { accountsQuery, formatMoment, type Account } from './queries';
+import { PageHeader } from '../../components/page';
 
 const READERS = new Set(['OWNER', 'ADMIN', 'OPERATOR']);
 const GIVE_UP_MS = 60_000;
@@ -16,7 +17,7 @@ export function IntegrationsPage() {
   const id = selectedWorkspace();
   return (
     <>
-      <h1 className="text-title font-semibold">Integrasi WhatsApp</h1>
+      <PageHeader title="Integrasi WhatsApp" />
       {id ? (
         <Integrations workspaceId={id} />
       ) : (

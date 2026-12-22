@@ -35,6 +35,12 @@ async function register(page: Page, email: string) {
   await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible();
 }
 
+/** Theme and sign-out live in the account menu of the header (roadmap 2b.3). */
+async function account(page: Page, item: string | RegExp) {
+  await page.getByRole('button', { name: 'Menu akun' }).click();
+  await page.getByRole('menuitem', { name: item }).click();
+}
+
 async function signIn(page: Page, email: string, password: string) {
   await page.goto('/login');
   await page.getByLabel('Email').fill(email);
@@ -53,7 +59,7 @@ test('register, sign out and reset the password', async ({ page }) => {
   const email = newEmail('ani');
   await register(page, email);
   await expect(page.getByText('Mode simulasi')).toBeVisible();
-  await page.getByRole('button', { name: 'Keluar' }).click();
+  await account(page, 'Keluar');
   await expect(page.getByRole('heading', { name: 'Masuk' })).toBeVisible();
 
   await page.getByRole('link', { name: 'Lupa kata sandi?' }).click();
@@ -67,7 +73,7 @@ test('register, sign out and reset the password', async ({ page }) => {
   await page.getByRole('button', { name: 'Simpan' }).click();
   await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Keluar' }).click();
+  await account(page, 'Keluar');
   await signIn(page, email, PASSWORD);
   await expect(page.getByText(/Email atau kata sandi salah/)).toBeVisible();
   await signIn(page, email, `${PASSWORD}-baru`);
@@ -100,8 +106,10 @@ test('invite, accept and revoke a member', async ({ page, browser }) => {
 async function checkLayout(page: Page) {
   await page.addScriptTag({ content: axe.source });
   for (const theme of ['Mode gelap', 'Mode terang']) {
-    const toggle = page.getByRole('button', { name: /^Mode (gelap|terang)$/ });
+    await page.getByRole('button', { name: 'Menu akun' }).click();
+    const toggle = page.getByRole('menuitem', { name: /^Mode (gelap|terang)$/ });
     if ((await toggle.textContent()) === theme) await toggle.click();
+    else await page.keyboard.press('Escape');
     for (const width of [360, 768, 1440]) {
       await page.setViewportSize({ width, height: 800 });
       const overflow = await page.evaluate(
@@ -150,6 +158,18 @@ test('layout, contrast and keyboard use', async ({ page }) => {
   await page.goto('/workspaces');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Lewati ke konten' })).toBeFocused();
+  // The skip link lands in the content, and the next Tab reaches its first action.
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('main').locator(':focus')).toHaveCount(1);
+
+  // On a phone the menu is a drawer that closes after choosing a page.
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect(page.getByRole('navigation', { name: 'Menu utama' })).toBeHidden();
+  await page.getByRole('button', { name: 'Buka menu' }).click();
+  await page.getByRole('link', { name: 'Kontak' }).click();
+  await expect(page.getByRole('heading', { name: 'Kontak', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog')).toBeHidden();
 });
 
 test('manage a contact, its consent and a template in MOCK', async ({ page }) => {

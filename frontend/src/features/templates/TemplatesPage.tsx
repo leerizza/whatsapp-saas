@@ -35,6 +35,7 @@ import {
   withBody,
   type Template,
 } from './queries';
+import { PageHeader } from '../../components/page';
 
 const READERS = new Set(['OWNER', 'ADMIN', 'OPERATOR']);
 const MANAGERS = new Set(['OWNER', 'ADMIN']);
@@ -46,7 +47,7 @@ export function TemplatesPage() {
   const id = selectedWorkspace();
   return (
     <>
-      <h1 className="text-title font-semibold">Template pesan</h1>
+      <PageHeader title="Template pesan" />
       {id ? (
         <Templates workspaceId={id} />
       ) : (

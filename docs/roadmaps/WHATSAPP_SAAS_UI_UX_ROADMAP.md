@@ -541,8 +541,8 @@ Phase 2b is UI only: no API, schema or behaviour change, which is what `ROADMAP.
 | Phase | Content | Priority | Gate |
 |---|---|---|---|
 | **2b.1 Tokens** (done, PR #26, D24) | The token table from section 3 in `index.css`, Inter self-hosted, the type, spacing, radius and shadow scales. No component changes | **P0** | Contrast table recomputed and recorded in `PROGRESS.md`; every existing test still green |
-| **2b.2 Primitives** (in review) | Button with variants, sizes and an icon slot; field with label, hint and its own error slot; select; textarea; status badge replacing the three per-feature maps; empty, loading and error states | **P0** | Component tests with axe for each; the three status maps gone |
-| **2b.3 Shell** | Sidebar in the brief's two groups, header with the workspace switcher, page title and action region, MOCK banner kept | **P0** | Playwright at 360 px and desktop in both themes; keyboard path from skip link to first action |
+| **2b.2 Primitives** (done, PR #27) | Button with variants, sizes and an icon slot; field with label, hint and its own error slot; select; textarea; status badge replacing the three per-feature maps; empty, loading and error states | **P0** | Component tests with axe for each; the three status maps gone |
+| **2b.3 Shell** (in review) | Sidebar in the brief's two groups, header with the workspace switcher, page title and action region, MOCK banner kept | **P0** | Playwright at 360 px and desktop in both themes; keyboard path from skip link to first action |
 | **2b.4 Restyle** | Auth, workspaces, contacts, templates, integrations, settings on the new primitives, including the data table with filters | **P0** | Before and after screenshots per page; no behavioural change, so no API test changes |
 | **2b.5 Split** | "Pengguna dan Hak Akses" separated from `/settings` | P1 | Role tests unchanged |
 | **2b.6 Import page** (22 Dec) | `/contacts/import`: file, mapping, preview, confirm and result on the existing API, with row errors | **P0** | Browser test of the whole flow in MOCK; this adds behaviour to the page but none to the API |

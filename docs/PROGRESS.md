@@ -635,5 +635,29 @@ Known and left for 2b.4:
 - Long template labels such as "Draf, belum dikirim ke penyedia" wrap inside the badge in a narrow column. The tests use these texts, so shortening them belongs to the copy pass.
 - The last row action on the template list is still cut off at the table edge.
 
+### Sprint 2b, phase 2b.3 (app shell): 22 December 2026 (macOS)
+Branch `feat/2b3-shell`. Navigation follows the owner's answer of 22 December 2026: two groups, and only pages that exist. Workspace: Kontak, Template Pesan. Administrasi: Integrasi, Pengaturan. Penagihan stays out until Phase 2; the other entries join with their sprint. No API, schema or behaviour change on the server.
+
+What changed:
+- `layouts/AppLayout.tsx`:
+  - Sidebar with the product mark and the two groups, with icons.
+  - Header with a workspace switcher (a radio menu that marks the current workspace and shows the role) and an account menu (email, theme, sign-out).
+  - On phones, a drawer (`components/sheet.tsx`) that closes after a link is chosen.
+  - The main region takes focus from the skip link.
+- `features/workspaces/queries.ts`: `useSelectedWorkspace`, a small store over `localStorage`. Switching workspace remounts the page, so nothing of the previous workspace stays on screen; it also follows a switch made in another tab. Selection is context only: the API checks membership on every request.
+- `components/page.tsx`: `PageHeader`, used for the title on every page.
+- `components/menu.tsx`: label, separator and radio items.
+- The "Workspace" menu entry is gone: its page stays at `/workspaces` and is reached from the switcher ("Semua workspace dan undangan").
+- The product mark reads "Kampanye WhatsApp", the current app title. The product name is still an open decision.
+
+Tests changed, because the interaction did: theme and sign-out are now reached through the account menu. The browser tests use a helper for that; nothing else in them changed.
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract | `make check` | PASS |
+| Component tests | `npm test` | PASS, 66 (3 new: switcher, account menu, navigation groups) |
+| Browser tests | `make e2e` after `make up` | PASS, 5 of 5, with a new keyboard path (skip link, then the first action inside the content) and the phone drawer at 360 px |
+| Before the locator update | `make e2e` with the old tests | 4 of 5 FAIL on the moved theme and sign-out buttons, as expected |
+
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

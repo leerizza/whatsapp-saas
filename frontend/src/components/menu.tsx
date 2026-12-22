@@ -4,7 +4,7 @@
  * keys, typeahead and returning focus to the trigger.
  */
 import * as Primitive from '@radix-ui/react-dropdown-menu';
-import { Ellipsis } from 'lucide-react';
+import { Check, Ellipsis } from 'lucide-react';
 import type { ComponentProps } from 'react';
 import { cn } from '../lib/utils';
 import { Button } from './ui';
@@ -52,5 +52,45 @@ export function MenuItem({
       )}
       {...props}
     />
+  );
+}
+
+export function MenuLabel({ className, ...props }: ComponentProps<typeof Primitive.Label>) {
+  return (
+    <Primitive.Label
+      className={cn('px-2 py-1.5 text-caption font-medium text-muted', className)}
+      {...props}
+    />
+  );
+}
+
+export function MenuSeparator({ className, ...props }: ComponentProps<typeof Primitive.Separator>) {
+  return (
+    <Primitive.Separator className={cn('-mx-1 my-1 h-px bg-line-soft', className)} {...props} />
+  );
+}
+
+export const MenuRadioGroup = Primitive.RadioGroup;
+
+/** A choice among several, such as the current workspace; the check marks the chosen one. */
+export function MenuRadioItem({
+  className,
+  children,
+  ...props
+}: ComponentProps<typeof Primitive.RadioItem>) {
+  return (
+    <Primitive.RadioItem
+      className={cn(
+        'flex cursor-pointer items-center gap-2 rounded-sm py-1.5 pr-2 pl-7 outline-none select-none',
+        'relative data-[highlighted]:bg-page',
+        className,
+      )}
+      {...props}
+    >
+      <Primitive.ItemIndicator className="absolute left-2 inline-flex">
+        <Check className="size-4 text-accent" aria-hidden />
+      </Primitive.ItemIndicator>
+      {children}
+    </Primitive.RadioItem>
   );
 }

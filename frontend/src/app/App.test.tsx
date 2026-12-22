@@ -16,6 +16,7 @@ const { auth } = vi.hoisted(() => ({
     signInWithPassword: vi.fn(),
     signUp: vi.fn(),
     resetPasswordForEmail: vi.fn(),
+    signOut: vi.fn(),
   },
 }));
 vi.mock('../lib/supabase', () => ({ auth }));
@@ -198,6 +199,64 @@ test('only owners see workspace management', async () => {
   expect(within(card).getByText(/Peran Anda: Pengamat/)).toBeVisible();
   expect(screen.queryByText('Anggota')).not.toBeInTheDocument();
   expect(requests.some((request) => request.url.endsWith('/members'))).toBe(false);
+});
+
+test('the header switches workspace and keeps the page', async () => {
+  const OTHER = '6f1c5f0e-3f55-4c36-9d4c-0d7d6f7f1a09';
+  const other = { ...workspace, id: OTHER, name: 'Toko Dua', role: 'ADMIN' as const };
+  localStorage.setItem('workspace-id', ID);
+  routes['GET /api/v1/workspaces'] = () => [200, page(workspace, other)];
+  routes[`GET /api/v1/workspaces/${OTHER}`] = () => [200, other];
+  const { container } = open('/settings');
+  expect(await screen.findByDisplayValue('Bersih Jaya')).toBeVisible();
+  const switcher = await screen.findByRole('button', { name: 'Workspace: Bersih Jaya' });
+  await expectAccessible(container);
+
+  await userEvent.click(switcher);
+  const choice = await screen.findByRole('menuitemradio', { name: /Toko Dua/ });
+  expect(screen.getByRole('menuitemradio', { name: /Bersih Jaya/ })).toBeChecked();
+  await userEvent.click(choice);
+
+  expect(await screen.findByRole('button', { name: 'Workspace: Toko Dua' })).toBeVisible();
+  // Toko Dua is not owned, so its settings page shows the role notice instead of the form.
+  expect(await screen.findByRole('region', { name: 'Toko Dua' })).toBeVisible();
+  expect(screen.queryByDisplayValue('Bersih Jaya')).not.toBeInTheDocument();
+  expect(localStorage.getItem('workspace-id')).toBe(OTHER);
+  // The page asked for the new workspace with its own header; the API decides access.
+  const asked = requests.filter((r) => r.url.endsWith(`/workspaces/${OTHER}`));
+  expect(asked.map((r) => r.headers.get('X-Workspace-ID'))).toContain(OTHER);
+});
+
+test('theme and sign-out live in the account menu', async () => {
+  localStorage.setItem('workspace-id', ID);
+  open('/settings');
+  await userEvent.click(await screen.findByRole('button', { name: 'Menu akun' }));
+  expect(within(await screen.findByRole('menu')).getByText('ani@example.com')).toBeVisible();
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Mode gelap' }));
+  expect(document.documentElement).toHaveClass('dark');
+  expect(localStorage.getItem('theme')).toBe('dark');
+
+  auth.signOut.mockResolvedValue({ error: null });
+  await userEvent.click(screen.getByRole('button', { name: 'Menu akun' }));
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Keluar' }));
+  expect(auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
+  document.documentElement.classList.remove('dark');
+});
+
+test('the navigation lists only pages that exist, in two groups', async () => {
+  localStorage.setItem('workspace-id', ID);
+  open('/settings');
+  const nav = await screen.findByRole('navigation', { name: 'Menu utama' });
+  expect(within(nav).getByRole('list', { name: 'Workspace' })).toBeVisible();
+  expect(
+    within(nav)
+      .getAllByRole('link')
+      .map((link) => link.textContent),
+  ).toEqual(['Kontak', 'Template Pesan', 'Integrasi', 'Pengaturan']);
+  expect(within(nav).getByRole('link', { name: 'Pengaturan' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
 });
 
 const ACCOUNT_ID = '6f1c5f0e-3f55-4c36-9d4c-0d7d6f7f1a03';
