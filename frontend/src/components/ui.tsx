@@ -145,7 +145,7 @@ export function Card({ title, children }: { title: string; children: ReactNode }
   return (
     <section
       aria-labelledby={id}
-      className="space-y-4 rounded-md border border-line/40 bg-surface p-4"
+      className="space-y-4 rounded-md border border-line-soft bg-surface p-4"
     >
       <h2 id={id} className="text-heading font-semibold">
         {title}
@@ -172,5 +172,29 @@ export function Status({
       )}
       {success && <p className="text-accent">{success}</p>}
     </div>
+  );
+}
+
+/** A titled region without a frame, for a page part whose content brings its own frame. */
+export function Section({
+  title,
+  actions,
+  children,
+}: {
+  title: string;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="space-y-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <h2 id={id} className="text-heading font-semibold">
+          {title}
+        </h2>
+        {actions && <div className="flex flex-wrap items-end gap-2">{actions}</div>}
+      </div>
+      {children}
+    </section>
   );
 }

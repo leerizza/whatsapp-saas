@@ -1,7 +1,8 @@
 /**
  * Data table in the shadcn/ui shape, with this project's tokens. Plain HTML elements, so
  * screen readers get real table semantics and the header row stays associated with its
- * cells. Wide content scrolls inside the wrapper instead of pushing the page sideways.
+ * cells. Wide content scrolls inside the wrapper instead of pushing the page sideways, and
+ * the actions column stays in view while it scrolls (roadmap 2b.4).
  */
 
 import type { ComponentProps } from 'react';
@@ -9,14 +10,14 @@ import { cn } from '../lib/utils';
 
 export function Table({ className, ...props }: ComponentProps<'table'>) {
   return (
-    <div className="w-full overflow-x-auto">
+    <div className="w-full overflow-x-auto rounded-md border border-line-soft bg-surface">
       <table className={cn('w-full border-collapse text-left', className)} {...props} />
     </div>
   );
 }
 
 export function TableHeader({ className, ...props }: ComponentProps<'thead'>) {
-  return <thead className={cn('border-b border-line/40', className)} {...props} />;
+  return <thead className={cn('border-b border-line-soft', className)} {...props} />;
 }
 
 export function TableBody(props: ComponentProps<'tbody'>) {
@@ -24,15 +25,36 @@ export function TableBody(props: ComponentProps<'tbody'>) {
 }
 
 export function TableRow({ className, ...props }: ComponentProps<'tr'>) {
-  return <tr className={cn('border-b border-line/20 last:border-0', className)} {...props} />;
+  return <tr className={cn('border-b border-line-soft last:border-0', className)} {...props} />;
 }
 
 export function TableHead({ className, ...props }: ComponentProps<'th'>) {
-  return <th scope="col" className={cn('px-3 py-2 font-semibold', className)} {...props} />;
+  return (
+    <th
+      scope="col"
+      className={cn('px-3 py-2 text-caption font-medium whitespace-nowrap text-muted', className)}
+      {...props}
+    />
+  );
 }
 
 export function TableCell({ className, ...props }: ComponentProps<'td'>) {
-  return <td className={cn('px-3 py-2 align-top', className)} {...props} />;
+  return <td className={cn('px-3 py-2 align-middle', className)} {...props} />;
+}
+
+const STICKY = 'sticky right-0 bg-surface text-right shadow-[-1px_0_0_var(--line-soft)]';
+
+/** The last column, kept in view on narrow screens. Its header is for screen readers. */
+export function ActionsHead() {
+  return (
+    <th scope="col" className={cn('px-3 py-2', STICKY)}>
+      <span className="sr-only">Tindakan</span>
+    </th>
+  );
+}
+
+export function ActionsCell({ className, ...props }: ComponentProps<'td'>) {
+  return <td className={cn('px-2 py-1.5 whitespace-nowrap', STICKY, className)} {...props} />;
 }
 
 export function TableCaption({ className, ...props }: ComponentProps<'caption'>) {
