@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import { api, unwrap, type Schemas } from '../../lib/api';
 
@@ -86,7 +87,27 @@ export const invitationsQuery = (id: string) =>
   });
 
 const SELECTED = 'workspace-id';
+const listeners = new Set<() => void>();
+
 export const selectedWorkspace = () => localStorage.getItem(SELECTED);
 export const selectWorkspace = (id: string) => {
   localStorage.setItem(SELECTED, id);
+  listeners.forEach((listen) => {
+    listen();
+  });
 };
+
+function subscribe(listen: () => void) {
+  listeners.add(listen);
+  // Another tab may switch the workspace too.
+  window.addEventListener('storage', listen);
+  return () => {
+    listeners.delete(listen);
+    window.removeEventListener('storage', listen);
+  };
+}
+
+/** The selected workspace, re-rendering when it changes. Context only: the API decides access. */
+export function useSelectedWorkspace() {
+  return useSyncExternalStore(subscribe, selectedWorkspace);
+}

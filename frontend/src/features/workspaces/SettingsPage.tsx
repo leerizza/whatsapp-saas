@@ -7,6 +7,7 @@ import { Members } from './Members';
 import { inWorkspace, ROLE_NAMES, selectedWorkspace, workspaceQuery } from './queries';
 import { WorkspaceForm } from './WorkspaceForm';
 import { Loading } from '../../components/states';
+import { PageHeader } from '../../components/page';
 
 const ChooseLink = () => (
   <Link className="text-accent underline" to="/workspaces">
@@ -18,7 +19,7 @@ export function SettingsPage() {
   const id = selectedWorkspace();
   return (
     <>
-      <h1 className="text-title font-semibold">Pengaturan</h1>
+      <PageHeader title="Pengaturan" />
       {id ? (
         <Settings id={id} />
       ) : (

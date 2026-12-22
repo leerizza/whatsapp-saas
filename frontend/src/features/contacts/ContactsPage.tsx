@@ -39,6 +39,7 @@ import {
   type ContactFilters,
   type Group,
 } from './queries';
+import { PageHeader } from '../../components/page';
 
 const READERS = new Set(['OWNER', 'ADMIN', 'OPERATOR']);
 const MANAGERS = new Set(['OWNER', 'ADMIN']);
@@ -47,7 +48,7 @@ export function ContactsPage() {
   const id = selectedWorkspace();
   return (
     <>
-      <h1 className="text-title font-semibold">Kontak</h1>
+      <PageHeader title="Kontak" />
       {id ? (
         <Contacts workspaceId={id} />
       ) : (

@@ -5,6 +5,7 @@ import { Button, Card, Status } from '../../components/ui';
 import { api, messageOf, unwrap, type Schemas } from '../../lib/api';
 import { myInvitationsQuery, ROLE_NAMES, selectWorkspace, workspacesQuery } from './queries';
 import { WorkspaceForm } from './WorkspaceForm';
+import { PageHeader } from '../../components/page';
 
 export function WorkspacesPage() {
   const navigate = useNavigate();
@@ -39,7 +40,7 @@ export function WorkspacesPage() {
 
   return (
     <>
-      <h1 className="text-title font-semibold">Workspace</h1>
+      <PageHeader title="Workspace" />
       {(pending.length > 0 || accept.isError) && (
         <Card title="Undangan untuk Anda">
           <ul className="space-y-2">

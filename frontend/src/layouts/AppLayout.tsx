@@ -1,70 +1,250 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ChevronsUpDown,
+  CircleUser,
+  FileText,
+  LogOut,
+  Menu as MenuIcon,
+  MessagesSquare,
+  Moon,
+  Plug,
+  Settings,
+  Sun,
+  Users,
+  type LucideIcon,
+} from 'lucide-react';
 import { useState } from 'react';
-import { NavLink, Outlet } from 'react-router';
+import { NavLink, Outlet, useNavigate } from 'react-router';
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuLabel,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from '../components/menu';
+import { Sheet, SheetContent, SheetTrigger } from '../components/sheet';
 import { Button } from '../components/ui';
-import { meQuery } from '../features/workspaces/queries';
+import {
+  meQuery,
+  ROLE_NAMES,
+  selectWorkspace,
+  useSelectedWorkspace,
+  workspaceQuery,
+  workspacesQuery,
+} from '../features/workspaces/queries';
 import { auth } from '../lib/supabase';
 import { applyTheme, currentTheme } from '../lib/theme';
 
-const LINKS = [
-  ['/workspaces', 'Workspace'],
-  ['/contacts', 'Kontak'],
-  ['/templates', 'Template'],
-  ['/integrations', 'Integrasi'],
-  ['/settings', 'Pengaturan'],
-] as const;
+/**
+ * Only pages that exist are listed (roadmap section 4). Ringkasan, Kotak Masuk, Kampanye,
+ * Otomatisasi, Analitik and Pengguna dan Hak Akses join when their sprint delivers them;
+ * Penagihan stays out until Phase 2. Hiding a link is convenience: the API checks access.
+ */
+const GROUPS: { label: string; links: [to: string, text: string, icon: LucideIcon][] }[] = [
+  {
+    label: 'Workspace',
+    links: [
+      ['/contacts', 'Kontak', Users],
+      ['/templates', 'Template Pesan', FileText],
+    ],
+  },
+  {
+    label: 'Administrasi',
+    links: [
+      ['/integrations', 'Integrasi', Plug],
+      ['/settings', 'Pengaturan', Settings],
+    ],
+  },
+];
 
-export function AppLayout() {
-  const me = useQuery(meQuery);
+// The product name is still an open decision (DECISIONS.md); this is the current app title.
+function Brand() {
+  return (
+    <p className="flex items-center gap-2 px-3 font-semibold">
+      <MessagesSquare className="size-5 text-accent" aria-hidden />
+      Kampanye WhatsApp
+    </p>
+  );
+}
+
+function Navigation({ onNavigate }: { onNavigate?: () => void }) {
+  return (
+    <nav aria-label="Menu utama" className="space-y-5">
+      {GROUPS.map((group) => (
+        <div key={group.label} className="space-y-1">
+          <p id={`nav-${group.label}`} className="px-3 text-caption font-medium text-muted">
+            {group.label}
+          </p>
+          <ul aria-labelledby={`nav-${group.label}`} className="space-y-0.5">
+            {group.links.map(([to, text, Icon]) => (
+              <li key={to}>
+                <NavLink
+                  to={to}
+                  onClick={onNavigate}
+                  className="flex items-center gap-2 rounded-sm px-3 py-2 hover:bg-page aria-[current=page]:bg-page aria-[current=page]:font-semibold aria-[current=page]:text-accent"
+                >
+                  <Icon className="size-4 shrink-0" aria-hidden />
+                  {text}
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+function MobileNavigation() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={MenuIcon}
+          aria-label="Buka menu"
+          className="md:hidden"
+        />
+      </SheetTrigger>
+      <SheetContent title="Menu">
+        <Brand />
+        <Navigation
+          onNavigate={() => {
+            setOpen(false);
+          }}
+        />
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function WorkspaceSwitcher({ selected }: { selected: string | null }) {
+  const navigate = useNavigate();
+  const current = useQuery({ ...workspaceQuery(selected ?? ''), enabled: selected !== null });
+  const workspaces = useInfiniteQuery(workspacesQuery);
+  const items = workspaces.data?.pages.flatMap((page) => page.items) ?? [];
+  const name = current.data?.name ?? 'Pilih workspace';
+
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <Button
+          variant="ghost"
+          aria-label={`Workspace: ${name}`}
+          className="max-w-[min(16rem,60vw)] justify-start"
+        >
+          <span className="truncate">{name}</span>
+          <ChevronsUpDown className="size-4 shrink-0 text-muted" aria-hidden />
+        </Button>
+      </MenuTrigger>
+      <MenuContent align="start" className="max-w-72">
+        {items.length > 0 && (
+          <MenuRadioGroup
+            value={selected ?? ''}
+            onValueChange={(id) => {
+              selectWorkspace(id);
+            }}
+          >
+            <MenuLabel>Workspace Anda</MenuLabel>
+            {items.map((workspace) => (
+              <MenuRadioItem key={workspace.id} value={workspace.id}>
+                <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
+                <span className="text-caption text-muted">{ROLE_NAMES[workspace.role]}</span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        )}
+        {items.length > 0 && <MenuSeparator />}
+        <MenuItem
+          onSelect={() => {
+            void navigate('/workspaces');
+          }}
+        >
+          Semua workspace dan undangan
+        </MenuItem>
+      </MenuContent>
+    </Menu>
+  );
+}
+
+function AccountMenu({ email }: { email: string | undefined }) {
   const queryClient = useQueryClient();
   const [theme, setTheme] = useState(currentTheme);
 
-  function toggleTheme() {
-    const next = theme === 'dark' ? 'light' : 'dark';
-    applyTheme(next, true);
-    setTheme(next);
-  }
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <Button variant="ghost" size="sm" icon={CircleUser} aria-label="Menu akun" />
+      </MenuTrigger>
+      <MenuContent className="max-w-72">
+        {email && <MenuLabel className="truncate">{email}</MenuLabel>}
+        {email && <MenuSeparator />}
+        <MenuItem
+          onSelect={() => {
+            const next = theme === 'dark' ? 'light' : 'dark';
+            applyTheme(next, true);
+            setTheme(next);
+          }}
+        >
+          {theme === 'dark' ? (
+            <Sun className="size-4" aria-hidden />
+          ) : (
+            <Moon className="size-4" aria-hidden />
+          )}
+          {theme === 'dark' ? 'Mode terang' : 'Mode gelap'}
+        </MenuItem>
+        <MenuItem
+          onSelect={() => {
+            void auth.signOut({ scope: 'local' }).then(() => {
+              queryClient.clear();
+            });
+          }}
+        >
+          <LogOut className="size-4" aria-hidden />
+          Keluar
+        </MenuItem>
+      </MenuContent>
+    </Menu>
+  );
+}
 
-  async function signOut() {
-    await auth.signOut({ scope: 'local' });
-    queryClient.clear();
-  }
+export function AppLayout() {
+  const me = useQuery(meQuery);
+  const selected = useSelectedWorkspace();
 
   return (
-    <div className="min-h-screen md:flex">
+    <div className="min-h-screen md:grid md:grid-cols-[15rem_minmax(0,1fr)]">
       <a
         href="#content"
-        className="sr-only focus:not-sr-only focus:absolute focus:bg-surface focus:p-2"
+        className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-surface focus:p-2"
       >
         Lewati ke konten
       </a>
-      <aside className="flex flex-wrap items-center gap-2 border-b border-line/40 bg-surface p-4 md:w-56 md:flex-col md:items-stretch md:border-r md:border-b-0">
-        <nav aria-label="Menu utama" className="flex flex-1 flex-wrap gap-1 md:flex-col">
-          {LINKS.map(([to, text]) => (
-            <NavLink
-              key={to}
-              to={to}
-              className="rounded-sm px-3 py-2 aria-[current=page]:bg-accent aria-[current=page]:text-on-accent"
-            >
-              {text}
-            </NavLink>
-          ))}
-        </nav>
-        <Button variant="secondary" onClick={toggleTheme}>
-          {theme === 'dark' ? 'Mode terang' : 'Mode gelap'}
-        </Button>
-        <Button variant="secondary" onClick={signOut}>
-          Keluar
-        </Button>
+      <aside className="hidden border-r border-line-soft bg-surface py-4 md:sticky md:top-0 md:flex md:h-screen md:flex-col md:gap-6 md:px-3">
+        <Brand />
+        <Navigation />
       </aside>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0">
+        <header className="flex h-14 items-center gap-2 border-b border-line-soft bg-surface px-4">
+          <MobileNavigation />
+          <WorkspaceSwitcher selected={selected} />
+          <div className="ml-auto">
+            <AccountMenu email={me.data?.email} />
+          </div>
+        </header>
         {me.data?.messaging_mode === 'MOCK' && (
           <p role="status" className="bg-notice px-4 py-2 text-on-notice">
             Mode simulasi — tidak ada pesan WhatsApp yang dikirim.
           </p>
         )}
-        <main id="content" className="max-w-4xl space-y-4 p-4">
-          <Outlet />
+        <main id="content" tabIndex={-1} className="max-w-4xl space-y-4 p-4 outline-none md:p-6">
+          {/* A new workspace remounts the page, so nothing of the previous one stays on screen. */}
+          <Outlet key={selected ?? 'none'} />
         </main>
       </div>
     </div>
