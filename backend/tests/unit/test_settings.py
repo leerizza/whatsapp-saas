@@ -109,3 +109,18 @@ def test_empty_meta_values_mean_unset_in_mock(monkeypatch: pytest.MonkeyPatch) -
     settings = Settings.model_validate(BASE)
     assert settings.meta_graph_api_version is None
     assert settings.meta_test_recipient_allowlist == ()
+
+
+def test_kapso_is_a_meta_test_provider_only() -> None:
+    """D25: the Kapso sandbox is chosen inside META_TEST, never in MOCK, and its key stays
+    secret like a Meta token."""
+    assert Settings.model_validate(META_TEST).meta_test_provider == "META"
+    kapso = Settings.model_validate(
+        {**META_TEST, "meta_test_provider": "KAPSO", "meta_test_access_token": "kapso-key-x"}
+    )
+    assert kapso.meta_test_provider == "KAPSO"
+    assert "kapso-key-x" not in repr(kapso)
+    with pytest.raises(ValidationError, match="only when MESSAGING_MODE is META_TEST"):
+        Settings.model_validate({**BASE, "meta_test_provider": "KAPSO"})
+    with pytest.raises(ValidationError):
+        Settings.model_validate({**META_TEST, "meta_test_provider": "https://example.com"})

@@ -1,5 +1,8 @@
 """The single authorized test send (D12). Run: make send-test WORKSPACE=<id> TO=<+E.164>
 
+With META_TEST_PROVIDER=KAPSO it sends one free-text message through the Kapso sandbox
+instead of a template (D25): add TEXT="..." to the command. Free text is refused for Meta.
+
 It refuses unless every condition holds:
 - MESSAGING_MODE is META_TEST and the META_TEST settings are complete;
 - TO is in META_TEST_RECIPIENT_ALLOWLIST;
@@ -31,10 +34,11 @@ from app.core.config import Settings, get_settings
 from app.core.suppression import identifier_hash
 from app.db.session import Database, build_engine
 from app.integrations.whatsapp import build_adapter
-from app.integrations.whatsapp.base import Account, MessagingAdapter
+from app.integrations.whatsapp.base import TEXT_MAX, Account, MessagingAdapter
 
 DEFAULT_TEMPLATE = "hello_world"  # Meta's sample template on test numbers
 DEFAULT_LANGUAGE = "en_US"
+DEFAULT_TEXT = "Pesan uji sistem, abaikan."  # synthetic; the sandbox cannot send templates
 
 
 class Refused(Exception):
@@ -47,6 +51,8 @@ class Request:
     to: str
     template: str = DEFAULT_TEMPLATE
     language: str = DEFAULT_LANGUAGE
+    # Set only for the Kapso sandbox (D25); a template is sent otherwise.
+    text: str | None = None
 
 
 def phrase(request: Request) -> str:
@@ -59,6 +65,13 @@ def check_settings(settings: Settings, request: Request) -> tuple[str, bytes]:
     phone_number_id = settings.meta_test_phone_number_id
     if phone_number_id is None or settings.meta_test_access_token is None:
         raise Refused("META_TEST settings are incomplete.")
+    if (request.text is not None) != (settings.meta_test_provider == "KAPSO"):
+        raise Refused(
+            "Free text is only for the Kapso sandbox, and the sandbox cannot send templates:"
+            " give TEXT exactly when META_TEST_PROVIDER is KAPSO."
+        )
+    if request.text is not None and not 1 <= len(request.text) <= TEXT_MAX:
+        raise Refused(f"The text must have 1 to {TEXT_MAX} characters.")
     if request.to not in settings.meta_test_recipient_allowlist:
         raise Refused("The recipient is not in META_TEST_RECIPIENT_ALLOWLIST.")
     if settings.suppression_hash_key is None:
@@ -169,12 +182,18 @@ def record(
         Account(waba_id=waba_id, phone_number_id=phone_number_id, status="CONNECTED"),
     )
     expected = phrase(request)
+    content = (
+        f"  Text:       {request.text!r}\n"
+        if request.text is not None
+        else f"  Template:   {request.template} ({request.language})\n"
+    )
+    provider = "the Kapso sandbox" if settings.meta_test_provider == "KAPSO" else "Meta"
     answer = confirm(
-        "This sends a REAL WhatsApp message through Meta (META_TEST).\n"
+        f"This sends a REAL WhatsApp message through {provider} (META_TEST).\n"
         f"  Workspace:  {request.workspace_id}\n"
         f"  From:       phone number ID {phone_number_id}\n"
         f"  To:         {request.to} (allowlisted test recipient)\n"
-        f"  Template:   {request.template} ({request.language})\n"
+        f"{content}"
         f"Type '{expected}' to approve this one send: "
     )
     if answer.strip() != expected:
@@ -216,12 +235,16 @@ def record(
                 "a": account_id,
                 "c": contact,
                 "payload": json.dumps(
-                    {
-                        "template_name": request.template,
-                        "language": request.language,
-                        "components": [],
-                        "test_send_approval": str(approval),
-                    }
+                    (
+                        {"type": "text", "body": request.text}
+                        if request.text is not None
+                        else {
+                            "template_name": request.template,
+                            "language": request.language,
+                            "components": [],
+                        }
+                    )
+                    | {"test_send_approval": str(approval)}
                 ),
             },
         ).scalar_one()
@@ -236,7 +259,8 @@ def record(
 
 
 OUTCOMES = {
-    "ACCEPTED": "Accepted by Meta. This is not delivery; delivery arrives later by webhook.",
+    "ACCEPTED": "Accepted by the provider. This is not delivery; delivery arrives later by"
+    " webhook, and none arrives from the Kapso sandbox (D25).",
     "SENT": "Sent by Meta (status webhook received).",
     "DELIVERED": "Delivered (status webhook received).",
     "READ": "Read (status webhook received).",
@@ -272,13 +296,19 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - terminal w
     parser.add_argument("--to", required=True, help="allowlisted E.164 number")
     parser.add_argument("--template", default=DEFAULT_TEMPLATE)
     parser.add_argument("--language", default=DEFAULT_LANGUAGE)
+    parser.add_argument(
+        "--text",
+        nargs="?",
+        const=DEFAULT_TEXT,
+        help="free text instead of a template; Kapso sandbox only (D25)",
+    )
     args = parser.parse_args(argv)
     if not sys.stdin.isatty():
         print("Refused: run this in a terminal; approval must be typed.", file=sys.stderr)
         return 1
     settings = get_settings()
     database = Database(build_engine(settings.database_url.get_secret_value()))
-    request = Request(args.workspace, args.to, args.template, args.language)
+    request = Request(args.workspace, args.to, args.template, args.language, args.text)
     try:
         # Outside META_TEST the settings check refuses before this adapter is used.
         with httpx.Client() as http:

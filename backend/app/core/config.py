@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     meta_test_phone_number_id: str | None = None
     meta_test_access_token: SecretStr | None = None
     meta_test_recipient_allowlist: Annotated[tuple[str, ...], NoDecode] = ()
+    # Who answers META_TEST calls (D25). KAPSO is Kapso's Meta-compatible proxy, used only for
+    # the sandbox test send; the access token then holds the Kapso API key.
+    meta_test_provider: Literal["META", "KAPSO"] = "META"
     # Key for the keyed hash of suppressed identifiers. Needed by the worker in every mode;
     # `make setup` generates one. Changing it orphans existing suppressions.
     suppression_hash_key: SecretStr | None = Field(default=None, min_length=32)
@@ -113,6 +116,8 @@ class Settings(BaseSettings):
             missing = sorted(name for name, value in required.items() if not value)
             if missing:
                 raise ValueError(f"META_TEST needs {', '.join(missing)}")
+        elif self.meta_test_provider != "META":
+            raise ValueError("META_TEST_PROVIDER applies only when MESSAGING_MODE is META_TEST")
         return self
 
 

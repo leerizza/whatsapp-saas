@@ -710,5 +710,32 @@ What changed:
 | Browser tests | `make e2e` | PASS, 5 of 5, axe clean in both themes at 360 and 1440 px |
 | Screenshots | Temporary Playwright script, MOCK, synthetic data, deleted after the run | Reviewed: sign-in, workspace list, integrations, settings, integrations at 360 px. Not committed. |
 
+### Kapso sandbox test path (D25), built and tested in MOCK: 23 December 2026 (macOS)
+Branch `docs/kapso-sandbox-plan`. The owner approved the plan and D25: "ya, setuju, bangun dan tes di mode simulasi". The plan is `docs/plans/KAPSO_SANDBOX_TEST_PLAN.md`. **No request was made to Kapso, no real message was sent, and `.env` stays `MESSAGING_MODE=MOCK`.** UAT-021 stays BLOCKED.
+
+What changed:
+- **`core/config.py`:** `META_TEST_PROVIDER`, `META` (default) or `KAPSO`. Startup refuses `KAPSO` outside META_TEST.
+- **`integrations/whatsapp/meta_test.py`:**
+  - A fixed `PROVIDERS` table, with Meta's host and `Authorization: Bearer`, and Kapso's proxy and `X-API-Key`. No setting can name another host.
+  - `send_text` exists only for Kapso. It shares one guarded send path with templates: sendable account, configured test account, allowlist, no redirects, timeout, and `Unknown` after the request may have left.
+- **`base.py` and `mock.py`:** `TextMessage` (1 to 4,096 characters) and `send_text` in the adapter contract and the MOCK adapter.
+- **`workers/outbox.py`:** a `type: "text"` payload is sent as text. No migration.
+- **`workers/send_test.py` and `Makefile`:**
+  - `make send-test ... TEXT=...` is accepted only with `KAPSO`, and `KAPSO` refuses a template.
+  - The confirmation names the provider and the exact text.
+  - Every D12 check stays.
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract | `make check` | PASS |
+| Unit tests | `uv run pytest tests/unit` | PASS, 147. 9 new: Kapso host and header, guards, doubt is Unknown, only two hosts, MOCK text offline, body limits, settings. |
+| Integration tests | `make test-integration` | 159 passed, 13 failed. The same 13 fail on `main` without these changes (156 passed): every one is in `test_imports_api.py`, with `STORAGE_UNAVAILABLE` (503), because the local Supabase storage container is not running. 3 new tests pass: text and provider must match; a Kapso text goes through the worker once, with the attempt committed before the call; a timeout is UNKNOWN and is never resent. |
+| Mutation | Free-text guard for Meta disabled | Its test FAILS, as expected. Restored. |
+| Mutation | `KAPSO` outside META_TEST allowed | Its test FAILS, as expected. Restored. |
+
+An earlier integration run showed extra errors in the accounts and contacts tests. Three test processes had been started against the same database at once. Run alone, they pass.
+
+Not done (plan section 5, steps 3 to 5): the Kapso account and API key, the read-only health check through Kapso (needs its own approval), and the one typed-approval send.
+
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

@@ -26,10 +26,11 @@ from app.integrations.whatsapp.base import (
     TemplateRefused,
     TemplateSubmitted,
     TemplateUnknown,
+    TextMessage,
     Unknown,
     normalize_template_status,
 )
-from app.integrations.whatsapp.meta_test import MetaTestAdapter, MetaTestConfig
+from app.integrations.whatsapp.meta_test import PROVIDERS, MetaTestAdapter, MetaTestConfig
 from app.integrations.whatsapp.mock import MockAdapter, MockScenario
 from tests.unit.test_settings import BASE
 
@@ -466,3 +467,113 @@ def test_meta_test_sync_reports_a_failure(answer: Any, retryable: bool) -> None:
 def test_meta_test_submission_that_never_left_is_retryable() -> None:
     result = meta_adapter(lambda _: httpx.ConnectError("down")).submit_template(ACCOUNT, DRAFT)
     assert isinstance(result, TemplateRefused) and result.retryable
+
+
+# Kapso sandbox (D25) ------------------------------------------------------------------
+
+KAPSO = {**META, "meta_test_provider": "KAPSO", "meta_test_access_token": "kapso-key-not-real"}
+
+
+def kapso_adapter(handler: Callable[[httpx.Request], httpx.Response]) -> MetaTestAdapter:
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    return MetaTestAdapter(MetaTestConfig.from_settings(Settings.model_validate(KAPSO)), http)
+
+
+def text_message(n: int, phone: str | None = ALLOWED) -> TextMessage:
+    return TextMessage(f"msg-{n:04d}", Recipient(phone_e164=phone), "Pesan uji sistem, abaikan.")
+
+
+def test_kapso_sends_free_text_to_its_own_host_with_its_own_header() -> None:
+    calls: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={"messages": [{"id": "wamid.KAPSO1"}]})
+
+    adapter = kapso_adapter(record)
+    assert adapter.send_text(ACCOUNT, text_message(1)) == Accepted("wamid.KAPSO1")
+    (request,) = calls
+    assert str(request.url) == "https://api.kapso.ai/meta/whatsapp/v99.0/pn-test/messages"
+    assert request.headers["x-api-key"] == "kapso-key-not-real"
+    assert "authorization" not in request.headers  # the key is never sent as a Meta token
+    body = json.loads(request.content)
+    assert body == {
+        "messaging_product": "whatsapp",
+        "to": ALLOWED.removeprefix("+"),
+        "type": "text",
+        "text": {"body": "Pesan uji sistem, abaikan.", "preview_url": False},
+        "biz_opaque_callback_data": "msg-0001",
+    }
+
+
+def test_kapso_text_keeps_every_guard_of_a_template_send() -> None:
+    calls: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={"messages": [{"id": "wamid.KAPSO1"}]})
+
+    adapter = kapso_adapter(record)
+    other = Account(waba_id="other", phone_number_id="pn-other", status="CONNECTED")
+    restricted = Account(waba_id="waba-test", phone_number_id="pn-test", status="RESTRICTED")
+    for refused in (
+        adapter.send_text(ACCOUNT, text_message(1, "+6289999999999")),
+        adapter.send_text(other, text_message(2)),
+        adapter.send_text(restricted, text_message(3)),
+    ):
+        assert isinstance(refused, Rejected) and not refused.retryable
+    assert calls == []
+
+
+def test_free_text_is_never_sent_through_meta() -> None:
+    calls: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200)
+
+    adapter = meta_adapter(record)
+    result = adapter.send_text(ACCOUNT, text_message(1))
+    assert isinstance(result, Rejected) and result.code == "TEST" and not result.retryable
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (httpx.Response(200, json={}), Unknown),
+        (httpx.Response(502), Unknown),
+        (httpx.ReadTimeout("slow"), Unknown),
+        (httpx.ConnectError("down"), Rejected),
+        (httpx.Response(401, json={"error": {"code": 190}}), Rejected),
+    ],
+)
+def test_kapso_doubt_is_unknown_never_acceptance(answer: Any, expected: type) -> None:
+    def respond(_: httpx.Request) -> httpx.Response:
+        if isinstance(answer, Exception):
+            raise answer
+        assert isinstance(answer, httpx.Response)
+        return answer
+
+    assert isinstance(kapso_adapter(respond).send_text(ACCOUNT, text_message(1)), expected)
+
+
+def test_only_two_hosts_can_ever_be_called() -> None:
+    assert {host for host, _ in PROVIDERS.values()} == {
+        "https://graph.facebook.com",
+        "https://api.kapso.ai/meta/whatsapp",
+    }
+
+
+def test_mock_text_is_offline_and_follows_the_scenario(no_network: list[str]) -> None:
+    adapter = MockAdapter(MockScenario(outcomes={"+6281200000009": "TIMEOUT"}))
+    assert isinstance(adapter.send_text(ACCOUNT, text_message(1)), Accepted)
+    assert isinstance(adapter.send_text(ACCOUNT, text_message(2, "+6281200000009")), Unknown)
+    assert [m.message_id for m in adapter.texts] == ["msg-0001", "msg-0002"]
+    assert no_network == []
+
+
+@pytest.mark.parametrize("body", ["", "x" * 4097])
+def test_a_text_message_has_a_bounded_body(body: str) -> None:
+    with pytest.raises(ValueError, match="1 to 4096"):
+        TextMessage("msg-1", Recipient(phone_e164=ALLOWED), body)
