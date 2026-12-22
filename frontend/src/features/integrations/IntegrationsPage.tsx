@@ -20,7 +20,7 @@ export function IntegrationsPage() {
   const id = selectedWorkspace();
   return (
     <>
-      <h1 className="text-2xl font-semibold">Integrasi WhatsApp</h1>
+      <h1 className="text-title font-semibold">Integrasi WhatsApp</h1>
       {id ? (
         <Integrations workspaceId={id} />
       ) : (

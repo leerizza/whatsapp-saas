@@ -17,7 +17,7 @@ export function SettingsPage() {
   const id = selectedWorkspace();
   return (
     <>
-      <h1 className="text-2xl font-semibold">Pengaturan</h1>
+      <h1 className="text-title font-semibold">Pengaturan</h1>
       {id ? (
         <Settings id={id} />
       ) : (

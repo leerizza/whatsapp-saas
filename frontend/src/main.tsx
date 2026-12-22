@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { App } from './app/App';
 import { SessionProvider } from './app/SessionProvider';
+import '@fontsource-variable/inter';
 import './index.css';
 import { RequestError } from './lib/api';
 import { applyTheme, currentTheme } from './lib/theme';

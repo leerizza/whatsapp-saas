@@ -26,14 +26,14 @@ export function DialogContent({
       <DialogPrimitive.Content
         className={cn(
           'fixed top-1/2 left-1/2 z-50 w-[min(32rem,calc(100vw-2rem))] max-h-[calc(100vh-2rem)]',
-          '-translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-line/40',
-          'bg-surface p-4 text-ink shadow-lg',
+          '-translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-md border border-line/40',
+          'bg-surface p-4 text-ink shadow-overlay',
           className,
         )}
         {...props}
       >
         {children}
-        <DialogPrimitive.Close className="absolute top-3 right-3 cursor-pointer rounded-md p-1">
+        <DialogPrimitive.Close className="absolute top-3 right-3 cursor-pointer rounded-sm p-1">
           <X aria-hidden="true" className="size-4" />
           <span className="sr-only">Tutup</span>
         </DialogPrimitive.Close>
@@ -51,7 +51,9 @@ export function DialogFooter({ className, ...props }: ComponentProps<'div'>) {
 }
 
 export function DialogTitle({ className, ...props }: ComponentProps<typeof DialogPrimitive.Title>) {
-  return <DialogPrimitive.Title className={cn('text-base font-semibold', className)} {...props} />;
+  return (
+    <DialogPrimitive.Title className={cn('text-heading font-semibold', className)} {...props} />
+  );
 }
 
 export function DialogDescription({

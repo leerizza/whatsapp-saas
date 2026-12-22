@@ -38,7 +38,7 @@ export function WorkspacesPage() {
 
   return (
     <>
-      <h1 className="text-2xl font-semibold">Workspace</h1>
+      <h1 className="text-title font-semibold">Workspace</h1>
       {(pending.length > 0 || accept.isError) && (
         <Card title="Undangan untuk Anda">
           <ul className="space-y-2">

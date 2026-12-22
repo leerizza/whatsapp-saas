@@ -585,5 +585,31 @@ A second audit on the same commit, with screenshots, was merged into the 18 Dece
 
 Found on the way: `scripts/up.sh` only rewrites keys that already exist in `.env`, so a `.env` made before PR #24 lacks `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `IMPORT_BUCKET`, and `make up` stops with `SUPABASE_URL: unbound variable`. Fixed locally by appending the missing names from `.env.example`; the script is unchanged and the defect is open.
 
+### Sprint 2b, phase 2b.1 (tokens): 22 December 2026 (macOS)
+Branch `feat/2b1-tokens`. Applies section 3 of the UI/UX roadmap as D24: the brief's palette with derived values, `--line-soft` for decorative borders, Inter self-hosted, and fixed type, radius and shadow scales with Tailwind's defaults removed. Eleven class names moved to the new scale (`text-2xl` to `text-title`, `text-base` to `text-heading`, `rounded-md` to `rounded-sm`, `rounded-lg` to `rounded-md`, `shadow-lg` to `shadow-overlay`). No layout, behaviour, API or schema change. New dependency: `@fontsource-variable/inter` 5.3.2 (OFL-1.1), pinned.
+
+Contrast of the shipped tokens, computed by `src/styles/tokens.test.ts` from `index.css` (replaces the Sprint 0 evidence):
+
+| Pair | Light | Dark | Minimum |
+|---|---|---|---|
+| ink on page / surface | 13.55 / 14.42 | 15.63 / 12.94 | 4.5 |
+| muted on page / surface | 6.22 / 6.62 | 9.82 / 8.13 | 4.5 |
+| accent as text on page / surface | 4.70 / 5.01 | 9.76 / 8.08 | 4.5 |
+| on-accent on accent | 5.01 | 8.74 | 4.5 |
+| on-primary on primary | 15.07 | 16.36 | 4.5 |
+| danger on surface | 6.47 | 7.94 | 4.5 |
+| on-notice on notice | 8.15 | 10.29 | 4.5 |
+| line on page / surface | 3.35 / 3.57 | 5.53 / 4.58 | 3 |
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract | `make check` | PASS |
+| Component tests | `npm test` | PASS, 50 (26 new token checks) |
+| Token mutation checks | muted weakened to `#9aa59f`; one dark token removed | 2 and 1 tests FAIL; restored |
+| Build | `npm run build` | PASS; Inter latin subset 48 kB woff2, loaded only for the characters a page uses |
+| Browser tests | `make e2e` after `make up` | PASS, 5 of 5 |
+| Font in the browser | `document.fonts.check('14px "Inter Variable"')` | true |
+| Backend | not run: no backend file changed | — |
+
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

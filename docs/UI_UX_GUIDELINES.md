@@ -1,5 +1,5 @@
 # UI/UX Guidelines
-Language: natural Indonesian; secondary technical labels allowed. Desktop-first operational dashboard, usable at 360px. Use shadcn/ui primitives with accessible dialogs, table filters, forms and keyboard focus. No gradients, excessive badges, illustrations or empty AI-sounding slogans. Proposed neutral slate palette, one teal accent, semantic green/amber/red with text labels. Typography system sans, 14px body, 20–24px page title, 4/8px spacing. Light/dark contrast check. Dates display workspace timezone, IDR formatted id-ID; stored UTC and integer amounts.
+Language: natural Indonesian; secondary technical labels allowed. Desktop-first operational dashboard, usable at 360px. Use shadcn/ui primitives with accessible dialogs, table filters, forms and keyboard focus. No gradients, excessive badges, illustrations or empty AI-sounding slogans. Palette, type and shape are the D24 tokens in `frontend/src/index.css`: dark green primary, one green accent, semantic colours always with a text label. Inter (self-hosted), 14px body, 16px section heading, 20px page title, 4px spacing grid, 6/8px radius. Light/dark contrast check. Dates display workspace timezone, IDR formatted id-ID; stored UTC and integer amounts.
 
 | Route | Content | States and constraints |
 |---|---|---|

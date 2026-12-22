@@ -45,7 +45,7 @@ export function TemplatesPage() {
   const id = selectedWorkspace();
   return (
     <>
-      <h1 className="text-2xl font-semibold">Template pesan</h1>
+      <h1 className="text-title font-semibold">Template pesan</h1>
       {id ? (
         <Templates workspaceId={id} />
       ) : (
@@ -241,7 +241,7 @@ function TemplatePreview({ template }: { template: Template }) {
         <p className={TEMPLATE_STATUS[template.status].tone}>
           {TEMPLATE_STATUS[template.status].text}
         </p>
-        <p className="mt-2 whitespace-pre-wrap rounded-md border border-line/40 p-3">
+        <p className="mt-2 whitespace-pre-wrap rounded-sm border border-line/40 p-3">
           {bodyText(template) || 'Template ini tidak memiliki bagian isi.'}
         </p>
         {hasOtherParts(template) && (
@@ -355,7 +355,7 @@ function TemplateForm({
               rows={4}
               maxLength={1024}
               defaultValue={template ? bodyText(template) : ''}
-              className="w-full rounded-md border border-line bg-surface px-3 py-2 text-ink"
+              className="w-full rounded-sm border border-line bg-surface px-3 py-2 text-ink"
               aria-describedby="template-body-hint"
             />
             <p id="template-body-hint" className="text-muted">
