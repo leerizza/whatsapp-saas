@@ -205,7 +205,7 @@ test('manage a contact, its consent and a template in MOCK', async ({ page }) =>
   await page.getByRole('button', { name: 'Catat persetujuan' }).click();
   await expect(page.getByText('Setuju · Pengingat janji', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Tutup' }).click();
-  await expect(page.getByRole('cell', { name: 'Setuju menerima pesan' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'Setuju', exact: true })).toBeVisible();
   await checkLayout(page);
 
   await page.getByRole('link', { name: 'Template' }).click();
@@ -215,7 +215,7 @@ test('manage a contact, its consent and a template in MOCK', async ({ page }) =>
   await page.getByLabel('Nama template').fill(name);
   await page.getByLabel('Isi pesan').fill('Halo, janji Anda besok.');
   await page.getByRole('button', { name: 'Simpan draf' }).click();
-  await expect(page.getByText('Draf, belum dikirim ke penyedia')).toBeVisible();
+  await expect(page.getByText('Draf', { exact: true })).toBeVisible();
 
   // The MOCK provider answers PENDING: acceptance for review is never approval.
   await page.getByRole('button', { name: 'Kirim ke penyedia' }).click();
@@ -223,6 +223,6 @@ test('manage a contact, its consent and a template in MOCK', async ({ page }) =>
     page.getByText(/Persetujuan adalah keputusan penyedia, bukan hasil langsung/),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Kirim', exact: true }).click();
-  await expect(page.getByText('Menunggu peninjauan penyedia')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText('Ditinjau penyedia')).toBeVisible({ timeout: 20_000 });
   await checkLayout(page);
 });

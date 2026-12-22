@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
   Dialog,
@@ -8,6 +8,8 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
+  useOpened,
+  type Opened,
 } from '../../components/dialog';
 import {
   Table,
@@ -17,15 +19,19 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  ActionsCell,
+  ActionsHead,
 } from '../../components/table';
 import { Empty, ErrorState, Loading } from '../../components/states';
-import { Badge, StatusBadge } from '../../components/status';
-import { Button, Card, Field, Select, Status, Textarea } from '../../components/ui';
+import { Badge, StatusBadge, statusDetail } from '../../components/status';
+import { Button, Field, Section, Select, Status, Textarea } from '../../components/ui';
+import { Menu, MenuContent, MenuItem, MoreActions } from '../../components/menu';
+import { Archive, Eye, Pencil } from 'lucide-react';
 import { api, messageOf, unwrap, workspaceHeader } from '../../lib/api';
 import { text, useSubmit } from '../auth/useSubmit';
 import { withKey } from '../contacts/queries';
 import { accountsQuery, type Account } from '../integrations/queries';
-import { meQuery, ROLE_NAMES, selectedWorkspace, workspaceQuery } from '../workspaces/queries';
+import { ROLE_NAMES, selectedWorkspace, workspaceQuery } from '../workspaces/queries';
 import {
   bodyText,
   CATEGORIES,
@@ -64,7 +70,6 @@ export function TemplatesPage() {
 
 function Templates({ workspaceId }: { workspaceId: string }) {
   const workspace = useQuery(workspaceQuery(workspaceId));
-  const me = useQuery(meQuery);
   if (workspace.isPending) return <Loading />;
   if (workspace.isError)
     return (
@@ -82,12 +87,6 @@ function Templates({ workspaceId }: { workspaceId: string }) {
   const manager = MANAGERS.has(role);
   return (
     <>
-      {me.data?.messaging_mode === 'MOCK' && (
-        <p className="text-muted">
-          Mode simulasi. Pengiriman template memakai penyedia tiruan; tidak ada yang dikirim ke
-          Meta.
-        </p>
-      )}
       <TemplateList workspaceId={workspaceId} manager={manager} role={role} />
     </>
   );
@@ -127,21 +126,26 @@ function TemplateList({
   const readable = known.filter((account) => account.status !== 'DISCONNECTED');
 
   return (
-    <Card title="Daftar template">
-      {manager ? (
-        <div className="flex flex-wrap items-end gap-3">
-          <TemplateForm workspaceId={workspaceId} accounts={connected} />
-          <SyncTemplates
-            workspaceId={workspaceId}
-            accounts={readable}
-            onSynced={() => {
-              // A sync settles what was unsettled, so the earlier notes no longer apply.
-              setSent(new Map());
-              setSyncedAt(Date.now());
-            }}
-          />
-        </div>
-      ) : (
+    <Section
+      title="Daftar template"
+      actions={
+        manager && (
+          <>
+            <SyncTemplates
+              workspaceId={workspaceId}
+              accounts={readable}
+              onSynced={() => {
+                // A sync settles what was unsettled, so the earlier notes no longer apply.
+                setSent(new Map());
+                setSyncedAt(Date.now());
+              }}
+            />
+            <TemplateForm workspaceId={workspaceId} accounts={connected} />
+          </>
+        )
+      }
+    >
+      {!manager && (
         <p className="text-muted">
           Peran Anda: {ROLE_NAMES[role as keyof typeof ROLE_NAMES]}. Hanya pemilik dan admin yang
           dapat membuat, mengirim atau menyelaraskan template.
@@ -172,7 +176,7 @@ function TemplateList({
               <TableHead>Kategori</TableHead>
               <TableHead>Versi</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead>Tindakan</TableHead>
+              <ActionsHead />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -182,7 +186,7 @@ function TemplateList({
                 manager && template.status !== 'ARCHIVED' && submitting !== 'waiting';
               return (
                 <TableRow key={template.id}>
-                  <TableCell>{template.name}</TableCell>
+                  <TableCell className="font-medium">{template.name}</TableCell>
                   <TableCell>{template.language}</TableCell>
                   <TableCell>
                     {CATEGORIES.find(([value]) => value === template.category)?.[1] ??
@@ -192,36 +196,27 @@ function TemplateList({
                   <TableCell>
                     {submitting === 'waiting' && <Badge tone="progress">Sedang diajukan…</Badge>}
                     {submitting === 'unsettled' && (
-                      <Badge tone="warning">
-                        Belum ada jawaban pengajuan. Selaraskan template untuk memastikannya.
-                      </Badge>
+                      <span className="space-y-1">
+                        <Badge tone="warning">Belum ada jawaban</Badge>
+                        <span className="block text-caption text-muted">
+                          Selaraskan template untuk memastikannya.
+                        </span>
+                      </span>
                     )}
                     {!submitting && <StatusBadge kind="template" value={template.status} />}
                   </TableCell>
-                  <TableCell className="space-x-2 whitespace-nowrap">
-                    <TemplatePreview template={template} />
-                    {editable && (
-                      <TemplateForm
-                        workspaceId={workspaceId}
-                        accounts={connected}
-                        template={template}
-                      />
-                    )}
-                    {editable && template.status === 'DRAFT' && (
-                      <SubmitTemplate
-                        workspaceId={workspaceId}
-                        template={template}
-                        onSent={() => {
-                          setSent((current) =>
-                            new Map(current).set(template.version_id, Date.now()),
-                          );
-                        }}
-                      />
-                    )}
-                    {manager && template.status !== 'ARCHIVED' && (
-                      <ArchiveTemplate workspaceId={workspaceId} template={template} />
-                    )}
-                  </TableCell>
+                  <ActionsCell>
+                    <TemplateActions
+                      workspaceId={workspaceId}
+                      template={template}
+                      accounts={connected}
+                      manager={manager}
+                      editable={editable}
+                      onSent={() => {
+                        setSent((current) => new Map(current).set(template.version_id, Date.now()));
+                      }}
+                    />
+                  </ActionsCell>
                 </TableRow>
               );
             })}
@@ -233,25 +228,132 @@ function TemplateList({
           Muat lebih banyak
         </Button>
       )}
-    </Card>
+    </Section>
   );
 }
 
-function TemplatePreview({ template }: { template: Template }) {
-  const [open, setOpen] = useState(false);
+/**
+ * One visible action per row: sending a draft when that is possible, otherwise viewing it.
+ * Everything else sits behind "…" and opens its dialog from there.
+ */
+function TemplateActions({
+  workspaceId,
+  template,
+  accounts,
+  manager,
+  editable,
+  onSent,
+}: {
+  workspaceId: string;
+  template: Template;
+  accounts: Account[];
+  manager: boolean;
+  editable: boolean;
+  onSent: () => void;
+}) {
+  const more = useRef<HTMLButtonElement>(null);
+  const [dialog, setDialog] = useState<'view' | 'edit' | 'archive' | null>(null);
+  const close = (open: boolean) => {
+    if (!open) setDialog(null);
+  };
+  const sendable = editable && template.status === 'DRAFT';
+  const archivable = manager && template.status !== 'ARCHIVED';
+  return (
+    <div className="inline-flex items-center gap-1">
+      {sendable ? (
+        <SubmitTemplate workspaceId={workspaceId} template={template} onSent={onSent} />
+      ) : (
+        <TemplatePreview template={template} />
+      )}
+      {(sendable || editable || archivable) && (
+        <Menu modal={false}>
+          <MoreActions ref={more} label={`Tindakan lain untuk ${template.name}`} />
+          <MenuContent>
+            {sendable && (
+              <MenuItem
+                onSelect={() => {
+                  setDialog('view');
+                }}
+              >
+                <Eye className="size-4" aria-hidden />
+                Lihat
+              </MenuItem>
+            )}
+            {editable && (
+              <MenuItem
+                onSelect={() => {
+                  setDialog('edit');
+                }}
+              >
+                <Pencil className="size-4" aria-hidden />
+                Ubah
+              </MenuItem>
+            )}
+            {archivable && (
+              <MenuItem
+                danger
+                onSelect={() => {
+                  setDialog('archive');
+                }}
+              >
+                <Archive className="size-4" aria-hidden />
+                Arsipkan
+              </MenuItem>
+            )}
+          </MenuContent>
+        </Menu>
+      )}
+      {sendable && (
+        <TemplatePreview
+          template={template}
+          open={dialog === 'view'}
+          onOpenChange={close}
+          returnFocus={more}
+        />
+      )}
+      {editable && (
+        <TemplateForm
+          workspaceId={workspaceId}
+          accounts={accounts}
+          template={template}
+          open={dialog === 'edit'}
+          onOpenChange={close}
+          returnFocus={more}
+        />
+      )}
+      {archivable && (
+        <ArchiveTemplate
+          workspaceId={workspaceId}
+          template={template}
+          open={dialog === 'archive'}
+          onOpenChange={close}
+          returnFocus={more}
+        />
+      )}
+    </div>
+  );
+}
+
+function TemplatePreview({ template, ...opened }: { template: Template } & Opened) {
+  const [open, setOpen, controlled] = useOpened(opened);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="secondary">Lihat</Button>
-      </DialogTrigger>
-      <DialogContent aria-describedby={undefined}>
+      {!controlled && (
+        <DialogTrigger asChild>
+          <Button variant="secondary" size="sm">
+            Lihat
+          </Button>
+        </DialogTrigger>
+      )}
+      <DialogContent returnFocus={opened.returnFocus} aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{template.name}</DialogTitle>
         </DialogHeader>
-        <p>
+        <p className="flex flex-wrap items-center gap-2">
           <StatusBadge kind="template" value={template.status} />
+          <span className="text-muted">{statusDetail('template', template.status)}</span>
         </p>
-        <p className="mt-2 whitespace-pre-wrap rounded-sm border border-line/40 p-3">
+        <p className="mt-2 whitespace-pre-wrap rounded-sm border border-line-soft p-3">
           {bodyText(template) || 'Template ini tidak memiliki bagian isi.'}
         </p>
         {hasOtherParts(template) && (
@@ -274,12 +376,13 @@ function TemplateForm({
   workspaceId,
   accounts,
   template,
+  ...opened
 }: {
   workspaceId: string;
   accounts: Account[];
   template?: Template;
-}) {
-  const [open, setOpen] = useState(false);
+} & Opened) {
+  const [open, setOpen, controlled] = useOpened(opened);
   const editing = template !== undefined;
   const queryClient = useQueryClient();
 
@@ -313,12 +416,14 @@ function TemplateForm({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant={editing ? 'secondary' : 'primary'} disabled={!editing && !accounts[0]}>
-          {editing ? 'Ubah' : 'Buat template'}
-        </Button>
-      </DialogTrigger>
-      <DialogContent aria-describedby={undefined}>
+      {!controlled && (
+        <DialogTrigger asChild>
+          <Button variant={editing ? 'secondary' : 'primary'} disabled={!editing && !accounts[0]}>
+            {editing ? 'Ubah' : 'Buat template'}
+          </Button>
+        </DialogTrigger>
+      )}
+      <DialogContent returnFocus={opened.returnFocus} aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{editing ? `Ubah ${template.name}` : 'Template baru'}</DialogTitle>
         </DialogHeader>
@@ -411,7 +516,7 @@ function SubmitTemplate({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button>Kirim ke penyedia</Button>
+        <Button size="sm">Kirim ke penyedia</Button>
       </DialogTrigger>
       <DialogContent aria-describedby={undefined}>
         <DialogHeader>
@@ -451,8 +556,12 @@ function SubmitTemplate({
   );
 }
 
-function ArchiveTemplate({ workspaceId, template }: { workspaceId: string; template: Template }) {
-  const [open, setOpen] = useState(false);
+function ArchiveTemplate({
+  workspaceId,
+  template,
+  ...opened
+}: { workspaceId: string; template: Template } & Opened) {
+  const [open, setOpen, controlled] = useOpened(opened);
   const queryClient = useQueryClient();
   const archive = useMutation({
     mutationFn: async () =>
@@ -469,10 +578,12 @@ function ArchiveTemplate({ workspaceId, template }: { workspaceId: string; templ
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="danger">Arsipkan</Button>
-      </DialogTrigger>
-      <DialogContent aria-describedby={undefined}>
+      {!controlled && (
+        <DialogTrigger asChild>
+          <Button variant="danger">Arsipkan</Button>
+        </DialogTrigger>
+      )}
+      <DialogContent returnFocus={opened.returnFocus} aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>Arsipkan {template.name}?</DialogTitle>
         </DialogHeader>

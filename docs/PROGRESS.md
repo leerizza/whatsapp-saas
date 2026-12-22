@@ -659,5 +659,35 @@ Tests changed, because the interaction did: theme and sign-out are now reached t
 | Browser tests | `make e2e` after `make up` | PASS, 5 of 5, with a new keyboard path (skip link, then the first action inside the content) and the phone drawer at 360 px |
 | Before the locator update | `make e2e` with the old tests | 4 of 5 FAIL on the moved theme and sign-out buttons, as expected |
 
+### Sprint 2b, phase 2b.4 (restyle, first part): 22 December 2026 (macOS)
+Branch `feat/2b4-pages`. Approved by the owner ("lanjut 2b.4"), including shorter status labels and the test updates they need. No API, schema or server behaviour change.
+
+What changed:
+- **Row actions.** Contacts, groups and templates show one action per row, with the rest behind a "…" menu.
+  - Contacts: Persetujuan, then Ubah and Arsipkan in the menu.
+  - Groups: Anggota, then Ubah and Hapus in the menu.
+  - Templates: "Kirim ke penyedia" while the template is a draft that can be sent, otherwise Lihat, with the rest in the menu.
+  - A dialog opened from the menu returns focus to its "…" button. Fixes the cut-off "Arsipkan" from the 2b.2 notes.
+- **Tables.** Lighter borders and a muted header. The actions column stays in view while a narrow table scrolls sideways. Dates and numbers no longer wrap. Content width is now 72rem instead of 56rem.
+- **Sections without frames** for lists that bring their own frame, with the main button beside the title. Cards use the decorative border (`line-soft`). Page forms are capped at 30rem (480 px).
+- **Shorter status labels**, with the longer meaning kept in `statusDetail` and shown in the template preview:
+  - Consent: "Setuju", previously "Setuju menerima pesan".
+  - Templates: "Draf", "Ditinjau penyedia", "Ditolak", "Dijeda" and "Nonaktif".
+  - Badges no longer wrap.
+- **Copy.**
+  - The consent reminder moves into the page description.
+  - The templates page no longer repeats the MOCK banner.
+  - "Belum ada jawaban" gets its advice as a line under the badge instead of inside it.
+
+Not in this part, and still open for 2b.4: the auth, workspace list, integrations and settings pages only received the shared changes (card border, form width). The "Mode pengiriman" card on Integrations still repeats part of the MOCK banner. On a 360 px phone, long names wrap in the contacts table and the number scrolls under the actions column.
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract | `make check` | PASS |
+| Component tests | `npm test` | PASS, 66. Updated for the row menu and the new labels. A new check confirms that focus returns to "…" after a dialog closes. |
+| Mutation | Focus return disabled in `dialog.tsx` | The focus check FAILS, as expected. Restored. |
+| Browser tests | `make e2e` after `make up` | PASS, 5 of 5, axe clean in both themes at 360 and 1440 px |
+| Screenshots | Temporary Playwright script, MOCK, synthetic data, deleted after the run | Reviewed: contacts, row menu, templates, integrations, settings, contacts at 360 px. Not committed. |
+
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

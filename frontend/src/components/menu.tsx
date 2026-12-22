@@ -5,7 +5,7 @@
  */
 import * as Primitive from '@radix-ui/react-dropdown-menu';
 import { Check, Ellipsis } from 'lucide-react';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, Ref } from 'react';
 import { cn } from '../lib/utils';
 import { Button } from './ui';
 
@@ -13,10 +13,10 @@ export const Menu = Primitive.Root;
 export const MenuTrigger = Primitive.Trigger;
 
 /** The "…" trigger; `label` names the row it acts on, for screen readers. */
-export function MoreActions({ label }: { label: string }) {
+export function MoreActions({ label, ref }: { label: string; ref?: Ref<HTMLButtonElement> }) {
   return (
     <Primitive.Trigger asChild>
-      <Button variant="ghost" size="sm" icon={Ellipsis} aria-label={label} />
+      <Button ref={ref} variant="ghost" size="sm" icon={Ellipsis} aria-label={label} />
     </Primitive.Trigger>
   );
 }

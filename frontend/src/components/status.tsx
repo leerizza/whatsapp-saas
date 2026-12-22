@@ -55,7 +55,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        'inline-flex items-start gap-1 rounded-sm border px-1.5 py-0.5 text-caption font-medium',
+        'inline-flex items-start gap-1 rounded-sm border px-1.5 py-0.5 text-caption font-medium whitespace-nowrap',
         TONES[tone],
         className,
       )}
@@ -72,12 +72,17 @@ export function Badge({
   );
 }
 
-type Entry = { text: string; tone: Tone; icon: LucideIcon };
+type Entry = { text: string; tone: Tone; icon: LucideIcon; detail?: string };
 
 /** Every value the contract defines has an entry; a new value fails type checking. */
 export const STATUS = {
   consent: {
-    GRANTED: { text: 'Setuju menerima pesan', tone: 'success', icon: CircleCheck },
+    GRANTED: {
+      text: 'Setuju',
+      tone: 'success',
+      icon: CircleCheck,
+      detail: 'Setuju menerima pesan.',
+    },
     REVOKED: { text: 'Menolak (opt-out)', tone: 'danger', icon: Ban },
     UNKNOWN: { text: 'Belum ada persetujuan', tone: 'neutral', icon: CircleDashed },
   } satisfies Record<Schemas['Contact']['consent_status'], Entry>,
@@ -94,12 +99,27 @@ export const STATUS = {
     ERROR: { text: 'Bermasalah', tone: 'danger', icon: CircleAlert },
   } satisfies Record<string, Entry>,
   template: {
-    DRAFT: { text: 'Draf, belum dikirim ke penyedia', tone: 'neutral', icon: PencilLine },
-    PENDING: { text: 'Menunggu peninjauan penyedia', tone: 'neutral', icon: Clock },
+    DRAFT: {
+      text: 'Draf',
+      tone: 'neutral',
+      icon: PencilLine,
+      detail: 'Belum dikirim ke penyedia.',
+    },
+    PENDING: {
+      text: 'Ditinjau penyedia',
+      tone: 'neutral',
+      icon: Clock,
+      detail: 'Penyedia sedang meninjau template ini.',
+    },
     APPROVED: { text: 'Disetujui', tone: 'success', icon: CircleCheck },
-    REJECTED: { text: 'Ditolak penyedia', tone: 'danger', icon: CircleX },
-    PAUSED: { text: 'Dijeda penyedia', tone: 'warning', icon: CirclePause },
-    DISABLED: { text: 'Tidak dapat dipakai', tone: 'danger', icon: Ban },
+    REJECTED: { text: 'Ditolak', tone: 'danger', icon: CircleX, detail: 'Ditolak oleh penyedia.' },
+    PAUSED: { text: 'Dijeda', tone: 'warning', icon: CirclePause, detail: 'Dijeda oleh penyedia.' },
+    DISABLED: {
+      text: 'Nonaktif',
+      tone: 'danger',
+      icon: Ban,
+      detail: 'Tidak dapat dipakai untuk mengirim.',
+    },
     ARCHIVED: { text: 'Diarsipkan', tone: 'neutral', icon: Archive },
   } satisfies Record<NonNullable<Schemas['Template']['status']>, Entry>,
 } as const;
@@ -107,6 +127,14 @@ export const STATUS = {
 export type StatusKind = keyof typeof STATUS;
 /** The contract types the webhook status as a plain string. */
 export type WebhookStatus = keyof typeof STATUS.webhook;
+
+/** The longer explanation of a status, where there is room for it (a dialog, a panel). */
+export function statusDetail<K extends StatusKind>(
+  kind: K,
+  value: keyof (typeof STATUS)[K],
+): string | undefined {
+  return (STATUS[kind][value] as Entry | undefined)?.detail;
+}
 
 /** The label alone, for places that are not a badge, such as filter options. */
 export function statusText<K extends StatusKind>(kind: K, value: keyof (typeof STATUS)[K]): string {

@@ -8,28 +8,57 @@
 
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
-import type { ComponentProps } from 'react';
+import { useState, type ComponentProps, type RefObject } from 'react';
 import { cn } from '../lib/utils';
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
 
+/**
+ * A dialog opened from a row menu is controlled by the row: it has no trigger of its own,
+ * and `returnFocus` names the "…" button that focus goes back to when it closes.
+ */
+export type Opened = {
+  open?: boolean | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
+  returnFocus?: RefObject<HTMLElement | null> | undefined;
+};
+
+/** [open, setOpen, controlled]: uncontrolled dialogs keep their own state and trigger. */
+export function useOpened({ open, onOpenChange }: Opened) {
+  const [own, setOwn] = useState(false);
+  return open === undefined
+    ? ([own, setOwn, false] as const)
+    : ([open, onOpenChange ?? (() => undefined), true] as const);
+}
+
 export function DialogContent({
   className,
   children,
+  returnFocus,
+  onCloseAutoFocus,
   ...props
-}: ComponentProps<typeof DialogPrimitive.Content>) {
+}: ComponentProps<typeof DialogPrimitive.Content> & {
+  returnFocus?: RefObject<HTMLElement | null> | undefined;
+}) {
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-ink/40" />
       <DialogPrimitive.Content
         className={cn(
           'fixed top-1/2 left-1/2 z-50 w-[min(32rem,calc(100vw-2rem))] max-h-[calc(100vh-2rem)]',
-          '-translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-md border border-line/40',
+          '-translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-md border border-line-soft',
           'bg-surface p-4 text-ink shadow-overlay',
           className,
         )}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event);
+          if (returnFocus?.current) {
+            event.preventDefault();
+            returnFocus.current.focus();
+          }
+        }}
         {...props}
       >
         {children}

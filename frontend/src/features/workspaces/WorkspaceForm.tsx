@@ -25,7 +25,7 @@ export function WorkspaceForm({
     : [...TIMEZONES, ...(initial ? [[initial.timezone, initial.timezone] as const] : [])];
   return (
     <form
-      className="space-y-4"
+      className="max-w-[30rem] space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);

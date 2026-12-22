@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
   Dialog,
@@ -9,6 +9,8 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
+  useOpened,
+  type Opened,
 } from '../../components/dialog';
 import {
   Table,
@@ -18,10 +20,14 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  ActionsCell,
+  ActionsHead,
 } from '../../components/table';
 import { Empty, ErrorState, Loading } from '../../components/states';
 import { StatusBadge, statusText } from '../../components/status';
-import { Button, Card, Field, Select, Status } from '../../components/ui';
+import { Button, Field, Section, Select, Status } from '../../components/ui';
+import { Menu, MenuContent, MenuItem, MoreActions } from '../../components/menu';
+import { Archive, Pencil, Trash2 } from 'lucide-react';
 import { api, messageOf, unwrap, workspaceHeader } from '../../lib/api';
 import { text, useSubmit } from '../auth/useSubmit';
 import { ROLE_NAMES, selectedWorkspace, workspaceQuery } from '../workspaces/queries';
@@ -48,7 +54,10 @@ export function ContactsPage() {
   const id = selectedWorkspace();
   return (
     <>
-      <PageHeader title="Kontak" />
+      <PageHeader
+        title="Kontak"
+        description="Menambahkan kontak tidak berarti pelanggan setuju menerima pesan. Persetujuan dicatat terpisah."
+      />
       {id ? (
         <Contacts workspaceId={id} />
       ) : (
@@ -81,10 +90,6 @@ function Contacts({ workspaceId }: { workspaceId: string }) {
   const manager = MANAGERS.has(role);
   return (
     <>
-      <p className="text-muted">
-        Menambahkan kontak tidak berarti pelanggan setuju menerima pesan. Persetujuan dicatat
-        terpisah.
-      </p>
       <ContactList workspaceId={workspaceId} manager={manager} timezone={timezone} role={role} />
       <Groups workspaceId={workspaceId} manager={manager} />
     </>
@@ -113,14 +118,14 @@ function ContactList({
   }
 
   return (
-    <Card title="Daftar kontak">
+    <Section title="Daftar kontak" actions={manager && <ContactForm workspaceId={workspaceId} />}>
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-48 flex-1">
           <Field
             label="Cari"
             type="search"
             defaultValue={filters.q ?? ''}
-            hint="Nama, nomor atau referensi"
+            placeholder="Nama, nomor atau referensi"
             onChange={(event) => {
               change({ q: event.currentTarget.value });
             }}
@@ -160,7 +165,6 @@ function ContactList({
             ['ARCHIVED', 'Diarsipkan'],
           ]}
         />
-        {manager && <ContactForm workspaceId={workspaceId} />}
       </div>
 
       {contacts.isPending && <Loading>Memuat kontak…</Loading>}
@@ -180,32 +184,32 @@ function ContactList({
               <TableHead>Persetujuan</TableHead>
               <TableHead>Label</TableHead>
               <TableHead>Diperbarui</TableHead>
-              <TableHead>Tindakan</TableHead>
+              <ActionsHead />
             </TableRow>
           </TableHeader>
           <TableBody>
             {items.map((contact) => (
               <TableRow key={contact.id}>
-                <TableCell>{contact.full_name}</TableCell>
-                <TableCell>{contact.phone_number ?? 'Tanpa nomor'}</TableCell>
+                <TableCell className="font-medium">{contact.full_name}</TableCell>
+                <TableCell className="whitespace-nowrap tabular-nums">
+                  {contact.phone_number ?? 'Tanpa nomor'}
+                </TableCell>
                 <TableCell>
                   <StatusBadge kind="consent" value={contact.consent_status} />
                 </TableCell>
                 <TableCell>{contact.tags.join(', ') || '—'}</TableCell>
-                <TableCell>{formatMoment(contact.updated_at, timezone)}</TableCell>
-                <TableCell className="space-x-2 whitespace-nowrap">
-                  <ConsentPanel
+                <TableCell className="whitespace-nowrap text-muted tabular-nums">
+                  {formatMoment(contact.updated_at, timezone)}
+                </TableCell>
+                <ActionsCell>
+                  <ContactActions
                     workspaceId={workspaceId}
                     contact={contact}
                     manager={manager}
                     role={role}
                     timezone={timezone}
                   />
-                  {manager && <ContactForm workspaceId={workspaceId} contact={contact} />}
-                  {manager && contact.status === 'ACTIVE' && (
-                    <ArchiveContact workspaceId={workspaceId} contact={contact} />
-                  )}
-                </TableCell>
+                </ActionsCell>
               </TableRow>
             ))}
           </TableBody>
@@ -216,12 +220,93 @@ function ContactList({
           Muat lebih banyak
         </Button>
       )}
-    </Card>
+    </Section>
   );
 }
 
-function ContactForm({ workspaceId, contact }: { workspaceId: string; contact?: Contact }) {
-  const [open, setOpen] = useState(false);
+/** One visible action per row; the rest sit behind "…" and open their dialogs from there. */
+function ContactActions({
+  workspaceId,
+  contact,
+  manager,
+  role,
+  timezone,
+}: {
+  workspaceId: string;
+  contact: Contact;
+  manager: boolean;
+  role: string;
+  timezone: string;
+}) {
+  const more = useRef<HTMLButtonElement>(null);
+  const [dialog, setDialog] = useState<'edit' | 'archive' | null>(null);
+  const close = (open: boolean) => {
+    if (!open) setDialog(null);
+  };
+  const active = contact.status === 'ACTIVE';
+  return (
+    <div className="inline-flex items-center gap-1">
+      <ConsentPanel
+        workspaceId={workspaceId}
+        contact={contact}
+        manager={manager}
+        role={role}
+        timezone={timezone}
+      />
+      {manager && (
+        <>
+          <Menu modal={false}>
+            <MoreActions ref={more} label={`Tindakan lain untuk ${contact.full_name}`} />
+            <MenuContent>
+              <MenuItem
+                onSelect={() => {
+                  setDialog('edit');
+                }}
+              >
+                <Pencil className="size-4" aria-hidden />
+                Ubah
+              </MenuItem>
+              {active && (
+                <MenuItem
+                  danger
+                  onSelect={() => {
+                    setDialog('archive');
+                  }}
+                >
+                  <Archive className="size-4" aria-hidden />
+                  Arsipkan
+                </MenuItem>
+              )}
+            </MenuContent>
+          </Menu>
+          <ContactForm
+            workspaceId={workspaceId}
+            contact={contact}
+            open={dialog === 'edit'}
+            onOpenChange={close}
+            returnFocus={more}
+          />
+          {active && (
+            <ArchiveContact
+              workspaceId={workspaceId}
+              contact={contact}
+              open={dialog === 'archive'}
+              onOpenChange={close}
+              returnFocus={more}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ContactForm({
+  workspaceId,
+  contact,
+  ...opened
+}: { workspaceId: string; contact?: Contact } & Opened) {
+  const [open, setOpen, controlled] = useOpened(opened);
   const editing = contact !== undefined;
   // The form is filled from the same read that gave the revision. Filling it from the list
   // would let an older list overwrite a newer contact under a fresh revision (D18).
@@ -235,12 +320,14 @@ function ContactForm({ workspaceId, contact }: { workspaceId: string; contact?: 
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant={editing ? 'secondary' : 'primary'}>
-          {editing ? 'Ubah' : 'Tambah kontak'}
-        </Button>
-      </DialogTrigger>
-      <DialogContent aria-describedby={undefined}>
+      {!controlled && (
+        <DialogTrigger asChild>
+          <Button variant={editing ? 'secondary' : 'primary'}>
+            {editing ? 'Ubah' : 'Tambah kontak'}
+          </Button>
+        </DialogTrigger>
+      )}
+      <DialogContent returnFocus={opened.returnFocus} aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{editing ? 'Ubah kontak' : 'Kontak baru'}</DialogTitle>
         </DialogHeader>
@@ -352,8 +439,12 @@ function ContactFields({
   );
 }
 
-function ArchiveContact({ workspaceId, contact }: { workspaceId: string; contact: Contact }) {
-  const [open, setOpen] = useState(false);
+function ArchiveContact({
+  workspaceId,
+  contact,
+  ...opened
+}: { workspaceId: string; contact: Contact } & Opened) {
+  const [open, setOpen, controlled] = useOpened(opened);
   const queryClient = useQueryClient();
   const archive = useMutation({
     mutationFn: async () =>
@@ -370,10 +461,12 @@ function ArchiveContact({ workspaceId, contact }: { workspaceId: string; contact
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="danger">Arsipkan</Button>
-      </DialogTrigger>
-      <DialogContent>
+      {!controlled && (
+        <DialogTrigger asChild>
+          <Button variant="danger">Arsipkan</Button>
+        </DialogTrigger>
+      )}
+      <DialogContent returnFocus={opened.returnFocus}>
         <DialogHeader>
           <DialogTitle>Arsipkan {contact.full_name}?</DialogTitle>
           <DialogDescription>
@@ -464,18 +557,20 @@ function ConsentPanel({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="secondary">Persetujuan</Button>
+        <Button variant="secondary" size="sm">
+          Persetujuan
+        </Button>
       </DialogTrigger>
       <DialogContent aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>Persetujuan {contact.full_name}</DialogTitle>
         </DialogHeader>
-        <p>
+        <p className="flex flex-wrap items-center gap-2">
           Status sekarang: <StatusBadge kind="consent" value={contact.consent_status} />
         </p>
 
         {manager && (
-          <form onSubmit={grant.onSubmit} className="mt-4 space-y-3 border-t border-line/40 pt-4">
+          <form onSubmit={grant.onSubmit} className="mt-4 space-y-3 border-t border-line-soft pt-4">
             <h3 className="font-medium">Catat persetujuan</h3>
             <Select label="Keperluan" name="scope" options={CONSENT_SCOPES} />
             <Field
@@ -499,7 +594,7 @@ function ConsentPanel({
           </form>
         )}
 
-        <form onSubmit={optOut.onSubmit} className="mt-4 space-y-3 border-t border-line/40 pt-4">
+        <form onSubmit={optOut.onSubmit} className="mt-4 space-y-3 border-t border-line-soft pt-4">
           <h3 className="font-medium">Catat penolakan (opt-out)</h3>
           <p className="text-muted">
             Penolakan berlaku untuk semua keperluan dan tidak dapat dibatalkan.
@@ -512,7 +607,7 @@ function ConsentPanel({
         </form>
 
         {manager ? (
-          <div className="mt-4 border-t border-line/40 pt-4">
+          <div className="mt-4 border-t border-line-soft pt-4">
             <h3 className="font-medium">Riwayat</h3>
             {history.isPending && <Loading>Memuat riwayat…</Loading>}
             {history.isError && (
@@ -548,41 +643,92 @@ function Groups({ workspaceId, manager }: { workspaceId: string; manager: boolea
   const groups = useInfiniteQuery(groupsQuery(workspaceId));
   const items = groups.data?.pages.flatMap((page) => page.items) ?? [];
   return (
-    <Card title="Grup">
-      {manager ? (
-        <GroupForm workspaceId={workspaceId} />
-      ) : (
-        <p className="text-muted">Hanya pemilik dan admin yang dapat mengubah grup.</p>
-      )}
+    <Section title="Grup" actions={manager && <GroupForm workspaceId={workspaceId} />}>
+      {!manager && <p className="text-muted">Hanya pemilik dan admin yang dapat mengubah grup.</p>}
       {groups.isPending && <Loading>Memuat grup…</Loading>}
       {groups.isError && (
         <ErrorState error={messageOf(groups.error)} onRetry={() => void groups.refetch()} />
       )}
       {groups.isSuccess && items.length === 0 && <Empty>Belum ada grup.</Empty>}
-      <ul className="space-y-2">
-        {items.map((group) => (
-          <li key={group.id} className="flex flex-wrap items-center gap-2">
-            <span className="flex-1">
-              {group.name}
-              {group.description ? ` — ${group.description}` : ''}
-            </span>
-            {manager && <GroupMembers workspaceId={workspaceId} group={group} />}
-            {manager && <GroupForm workspaceId={workspaceId} group={group} />}
-            {manager && <DeleteGroup workspaceId={workspaceId} group={group} />}
-          </li>
-        ))}
-      </ul>
+      {items.length > 0 && (
+        <ul className="divide-y divide-line-soft rounded-md border border-line-soft bg-surface">
+          {items.map((group) => (
+            <li key={group.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
+              <span className="min-w-0 flex-1">
+                <span className="font-medium">{group.name}</span>
+                {group.description && (
+                  <span className="block text-caption text-muted">{group.description}</span>
+                )}
+              </span>
+              {manager && <GroupActions workspaceId={workspaceId} group={group} />}
+            </li>
+          ))}
+        </ul>
+      )}
       {groups.hasNextPage && (
         <Button variant="secondary" onClick={() => void groups.fetchNextPage()}>
           Muat lebih banyak
         </Button>
       )}
-    </Card>
+    </Section>
   );
 }
 
-function GroupForm({ workspaceId, group }: { workspaceId: string; group?: Group }) {
-  const [open, setOpen] = useState(false);
+function GroupActions({ workspaceId, group }: { workspaceId: string; group: Group }) {
+  const more = useRef<HTMLButtonElement>(null);
+  const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null);
+  const close = (open: boolean) => {
+    if (!open) setDialog(null);
+  };
+  return (
+    <div className="inline-flex items-center gap-1">
+      <GroupMembers workspaceId={workspaceId} group={group} />
+      <Menu modal={false}>
+        <MoreActions ref={more} label={`Tindakan lain untuk grup ${group.name}`} />
+        <MenuContent>
+          <MenuItem
+            onSelect={() => {
+              setDialog('edit');
+            }}
+          >
+            <Pencil className="size-4" aria-hidden />
+            Ubah
+          </MenuItem>
+          <MenuItem
+            danger
+            onSelect={() => {
+              setDialog('delete');
+            }}
+          >
+            <Trash2 className="size-4" aria-hidden />
+            Hapus
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+      <GroupForm
+        workspaceId={workspaceId}
+        group={group}
+        open={dialog === 'edit'}
+        onOpenChange={close}
+        returnFocus={more}
+      />
+      <DeleteGroup
+        workspaceId={workspaceId}
+        group={group}
+        open={dialog === 'delete'}
+        onOpenChange={close}
+        returnFocus={more}
+      />
+    </div>
+  );
+}
+
+function GroupForm({
+  workspaceId,
+  group,
+  ...opened
+}: { workspaceId: string; group?: Group } & Opened) {
+  const [open, setOpen, controlled] = useOpened(opened);
   const editing = group !== undefined;
   const queryClient = useQueryClient();
   const { busy, error, onSubmit } = useSubmit(async (form) => {
@@ -612,12 +758,14 @@ function GroupForm({ workspaceId, group }: { workspaceId: string; group?: Group 
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant={editing ? 'secondary' : 'primary'}>
-          {editing ? 'Ubah' : 'Tambah grup'}
-        </Button>
-      </DialogTrigger>
-      <DialogContent aria-describedby={undefined}>
+      {!controlled && (
+        <DialogTrigger asChild>
+          <Button variant={editing ? 'secondary' : 'primary'}>
+            {editing ? 'Ubah' : 'Tambah grup'}
+          </Button>
+        </DialogTrigger>
+      )}
+      <DialogContent returnFocus={opened.returnFocus} aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{editing ? 'Ubah grup' : 'Grup baru'}</DialogTitle>
         </DialogHeader>
@@ -655,8 +803,12 @@ function GroupForm({ workspaceId, group }: { workspaceId: string; group?: Group 
   );
 }
 
-function DeleteGroup({ workspaceId, group }: { workspaceId: string; group: Group }) {
-  const [open, setOpen] = useState(false);
+function DeleteGroup({
+  workspaceId,
+  group,
+  ...opened
+}: { workspaceId: string; group: Group } & Opened) {
+  const [open, setOpen, controlled] = useOpened(opened);
   const queryClient = useQueryClient();
   const remove = useMutation({
     mutationFn: async () =>
@@ -673,10 +825,12 @@ function DeleteGroup({ workspaceId, group }: { workspaceId: string; group: Group
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="danger">Hapus</Button>
-      </DialogTrigger>
-      <DialogContent>
+      {!controlled && (
+        <DialogTrigger asChild>
+          <Button variant="danger">Hapus</Button>
+        </DialogTrigger>
+      )}
+      <DialogContent returnFocus={opened.returnFocus}>
         <DialogHeader>
           <DialogTitle>Hapus grup {group.name}?</DialogTitle>
           <DialogDescription>
@@ -770,7 +924,9 @@ function GroupMembers({ workspaceId, group }: { workspaceId: string; group: Grou
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="secondary">Anggota</Button>
+        <Button variant="secondary" size="sm">
+          Anggota
+        </Button>
       </DialogTrigger>
       <DialogContent aria-describedby={undefined}>
         <DialogHeader>

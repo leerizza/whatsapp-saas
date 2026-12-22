@@ -259,6 +259,12 @@ test('the navigation lists only pages that exist, in two groups', async () => {
   );
 });
 
+/** Row actions other than the main one sit behind the row's "…" menu (roadmap 2b.4). */
+async function rowAction(item: string) {
+  await userEvent.click(await screen.findByRole('button', { name: /^Tindakan lain untuk/ }));
+  await userEvent.click(await screen.findByRole('menuitem', { name: item }));
+}
+
 const ACCOUNT_ID = '6f1c5f0e-3f55-4c36-9d4c-0d7d6f7f1a03';
 const account: Schemas['Account'] = {
   id: ACCOUNT_ID,
@@ -439,7 +445,7 @@ test('editing a contact sends back the revision it read', async () => {
   });
 
   open('/contacts');
-  await userEvent.click(await screen.findByRole('button', { name: 'Ubah' }));
+  await rowAction('Ubah');
   // The list is older than the contact: the form shows what belongs to the revision.
   expect(await screen.findByLabelText('Label')).toHaveValue('langganan, vip');
   await userEvent.clear(screen.getByLabelText('Nama lengkap'));
@@ -448,6 +454,10 @@ test('editing a contact sends back the revision it read', async () => {
   await waitFor(() => {
     const sent = requests.find((request) => request.method === 'PATCH');
     expect(sent?.headers.get('If-Match')).toBe('"revisi-1"');
+  });
+  // A dialog opened from the row menu hands focus back to that menu's button when it closes.
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /^Tindakan lain untuk/ })).toHaveFocus();
   });
 });
 
@@ -488,7 +498,7 @@ test('a draft template can be sent for review and says what that means', async (
     { id: ID, status: 'QUEUED' },
   ];
   const { container } = open('/templates');
-  expect(await screen.findByText('Draf, belum dikirim ke penyedia')).toBeVisible();
+  expect(await screen.findByText('Draf')).toBeVisible();
   await expectAccessible(container);
 
   await userEvent.click(screen.getByRole('button', { name: 'Kirim ke penyedia' }));
@@ -524,7 +534,7 @@ test('syncing templates names the account and operators cannot start it', async 
   requests = [];
   routes[`GET /api/v1/workspaces/${ID}`] = () => [200, { ...workspace, role: 'OPERATOR' }];
   open('/templates');
-  expect(await screen.findByText('Draf, belum dikirim ke penyedia')).toBeVisible();
+  expect(await screen.findByText('Draf')).toBeVisible();
   expect(
     screen.queryByRole('button', { name: /Selaraskan|Buat template|Kirim ke penyedia/ }),
   ).toBeNull();
@@ -554,7 +564,7 @@ test('editing the wording keeps the other parts of a template', async () => {
     return [200, template];
   };
   open('/templates');
-  await userEvent.click(await screen.findByRole('button', { name: 'Ubah' }));
+  await rowAction('Ubah');
   expect(screen.getByText(/Header, footer dan tombol yang sudah ada/)).toBeVisible();
   await userEvent.type(screen.getByLabelText('Isi pesan'), ' baru');
   await userEvent.click(screen.getByRole('button', { name: 'Simpan draf' }));
@@ -576,13 +586,15 @@ test('a submitted version is locked until the answer arrives', async () => {
   await userEvent.click(await screen.findByRole('button', { name: 'Kirim ke penyedia' }));
   await userEvent.click(screen.getByRole('button', { name: 'Kirim' }));
   expect(await screen.findByText('Sedang diajukan…')).toBeVisible();
-  expect(screen.queryByRole('button', { name: /Ubah|Kirim ke penyedia/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Kirim ke penyedia' })).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: /^Tindakan lain untuk/ }));
+  expect(await screen.findByRole('menuitem', { name: 'Arsipkan' })).toBeVisible();
+  expect(screen.queryByRole('menuitem', { name: 'Ubah' })).toBeNull();
+  await userEvent.keyboard('{Escape}');
 
   // The list is read again without a reload.
   routes['GET /api/v1/templates'] = () => [200, page({ ...template, status: 'PENDING' })];
-  expect(
-    await screen.findByText('Menunggu peninjauan penyedia', {}, { timeout: 4000 }),
-  ).toBeVisible();
+  expect(await screen.findByText('Ditinjau penyedia', {}, { timeout: 4000 })).toBeVisible();
 });
 
 test('an unknown outcome tells the user to sync, also on a restricted account', async () => {

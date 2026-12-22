@@ -59,7 +59,7 @@ export function Invitations({ workspaceId }: { workspaceId: string }) {
       </p>
       <form
         ref={form}
-        className="space-y-4"
+        className="max-w-[30rem] space-y-4"
         onSubmit={(event) => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);

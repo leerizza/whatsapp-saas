@@ -242,7 +242,7 @@ export function AppLayout() {
             Mode simulasi — tidak ada pesan WhatsApp yang dikirim.
           </p>
         )}
-        <main id="content" tabIndex={-1} className="max-w-4xl space-y-4 p-4 outline-none md:p-6">
+        <main id="content" tabIndex={-1} className="max-w-6xl space-y-6 p-4 outline-none md:p-6">
           {/* A new workspace remounts the page, so nothing of the previous one stays on screen. */}
           <Outlet key={selected ?? 'none'} />
         </main>
