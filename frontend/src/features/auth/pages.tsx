@@ -5,6 +5,7 @@ import { AuthLayout } from '../../layouts/AuthLayout';
 import { useSession } from '../../lib/session';
 import { auth } from '../../lib/supabase';
 import { text, useSubmit } from './useSubmit';
+import { Loading } from '../../components/states';
 
 const MIN_PASSWORD = 10;
 const LINK = 'text-accent underline';
@@ -151,7 +152,7 @@ export function ResetPasswordPage() {
   });
   return (
     <AuthLayout title="Ganti kata sandi">
-      {session === undefined && <p role="status">Memuat…</p>}
+      {session === undefined && <Loading />}
       {session === null && (
         <p role="alert">
           Tautan tidak berlaku atau sudah kedaluwarsa.{' '}

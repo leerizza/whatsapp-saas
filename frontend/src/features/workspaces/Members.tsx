@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Loading } from '../../components/states';
 import { Button, Card, Select, Status } from '../../components/ui';
 import { api, messageOf, unwrap, type Schemas } from '../../lib/api';
 import {
@@ -34,7 +35,7 @@ export function Members({ workspaceId }: { workspaceId: string }) {
 
   return (
     <Card title="Anggota">
-      {members.isPending && <p role="status">Memuat…</p>}
+      {members.isPending && <Loading />}
       <Status
         error={
           members.isError

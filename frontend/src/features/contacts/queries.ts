@@ -5,13 +5,6 @@ export type Contact = Schemas['Contact'];
 export type Group = Schemas['Group'];
 export type ConsentEvent = Schemas['ConsentEvent'];
 
-/** Text first, colour second: consent is never shown by colour alone. */
-export const CONSENT_STATUS: Record<Contact['consent_status'], { text: string; tone: string }> = {
-  GRANTED: { text: 'Setuju menerima pesan', tone: 'text-accent' },
-  REVOKED: { text: 'Menolak (opt-out)', tone: 'text-danger' },
-  UNKNOWN: { text: 'Belum ada persetujuan', tone: 'text-muted' },
-};
-
 export const CONSENT_SCOPES = [
   ['APPOINTMENT', 'Pengingat janji'],
   ['ORDER_UPDATE', 'Status pesanan'],

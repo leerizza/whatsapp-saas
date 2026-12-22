@@ -1,17 +1,13 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { ErrorState, Loading } from '../../components/states';
+import { StatusBadge, type WebhookStatus } from '../../components/status';
 import { Button, Card, Field, Status } from '../../components/ui';
 import { api, messageOf, unwrap, workspaceHeader, type Schemas } from '../../lib/api';
 import { text } from '../auth/useSubmit';
 import { meQuery, ROLE_NAMES, selectedWorkspace, workspaceQuery } from '../workspaces/queries';
-import {
-  ACCOUNT_STATUS,
-  accountsQuery,
-  formatMoment,
-  WEBHOOK_STATUS,
-  type Account,
-} from './queries';
+import { accountsQuery, formatMoment, type Account } from './queries';
 
 const READERS = new Set(['OWNER', 'ADMIN', 'OPERATOR']);
 const GIVE_UP_MS = 60_000;
@@ -38,8 +34,11 @@ export function IntegrationsPage() {
 function Integrations({ workspaceId }: { workspaceId: string }) {
   const workspace = useQuery(workspaceQuery(workspaceId));
   const me = useQuery(meQuery);
-  if (workspace.isPending) return <p role="status">Memuat…</p>;
-  if (workspace.isError) return <Status error={messageOf(workspace.error)} />;
+  if (workspace.isPending) return <Loading />;
+  if (workspace.isError)
+    return (
+      <ErrorState error={messageOf(workspace.error)} onRetry={() => void workspace.refetch()} />
+    );
   const { role, timezone } = workspace.data;
   if (!READERS.has(role)) {
     return (
@@ -159,7 +158,7 @@ function Accounts({
 
   return (
     <Card title="Akun WhatsApp">
-      {accounts.isPending && <p role="status">Memuat…</p>}
+      {accounts.isPending && <Loading />}
       <Status
         error={
           accounts.isError
@@ -183,13 +182,13 @@ function Accounts({
       )}
       <ul className="divide-y divide-line/40">
         {items.map((account) => {
-          const status = ACCOUNT_STATUS[account.status];
           return (
             <li key={account.id} className="space-y-2 py-3">
               <div className="flex flex-wrap items-baseline gap-x-3">
                 <h3 className="font-semibold">{account.label}</h3>
-                <span className={status.tone}>
-                  Status: <strong>{status.text}</strong>
+                <span>
+                  <span className="sr-only">Status: </span>
+                  <StatusBadge kind="account" value={account.status} />
                 </span>
               </div>
               {account.status === 'RESTRICTED' && (
@@ -206,7 +205,12 @@ function Accounts({
                 <dt>Mode</dt>
                 <dd>{account.mode === 'MOCK' ? 'Simulasi' : 'Uji Meta'}</dd>
                 <dt>Webhook</dt>
-                <dd>{WEBHOOK_STATUS[account.webhook_status ?? 'UNKNOWN'] ?? 'Belum diketahui'}</dd>
+                <dd>
+                  <StatusBadge
+                    kind="webhook"
+                    value={(account.webhook_status ?? 'UNKNOWN') as WebhookStatus}
+                  />
+                </dd>
                 <dt>Terakhir divalidasi</dt>
                 <dd>{formatMoment(account.last_verified_at, timezone)}</dd>
               </dl>

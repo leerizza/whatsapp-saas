@@ -611,5 +611,29 @@ Contrast of the shipped tokens, computed by `src/styles/tokens.test.ts` from `in
 | Font in the browser | `document.fonts.check('14px "Inter Variable"')` | true |
 | Backend | not run: no backend file changed | — |
 
+### Sprint 2b, phase 2b.2 (shared components): 22 December 2026 (macOS)
+Branch `feat/2b2-components`. No API, schema or behaviour change; every existing test passes without edits.
+- `components/ui.tsx`:
+  - Button gains a ghost variant, two sizes and an icon slot.
+  - Field and Select get their own error slot, tied to the control by `aria-describedby` and `aria-invalid`.
+  - New Textarea, which replaces the inline textarea of the template form.
+- `components/status.tsx`: one `StatusBadge` with a label, icon and tone for every consent, account, webhook and template status. `satisfies Record<...>` over the contract types makes a missing status a type error. It replaces `CONSENT_STATUS`, `ACCOUNT_STATUS`, `TEMPLATE_STATUS` and `WEBHOOK_STATUS`, which are gone.
+- `components/states.tsx`: `Loading`, `Empty` and `ErrorState`. Every page now renders its loading and error states from these, and lists offer a "Coba lagi" retry.
+- `components/menu.tsx`: a Radix dropdown menu and a "…" trigger for row actions. It is not used by a page yet; 2b.4 moves row actions into it.
+- `lib/utils.ts`: tailwind-merge now knows the D24 text sizes. Before this, `cn('text-caption text-accent')` dropped the size, because it read `text-caption` as a colour.
+- New dependency: `@radix-ui/react-dropdown-menu` 2.3.1, pinned. Its peer range includes React 19.
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract | `make check` | PASS |
+| Component tests | `npm test` | PASS, 63 (13 new, with axe) |
+| Mutation checks | error not described; tailwind-merge scale removed; retry always shown; menu trigger unnamed; one status entry removed | Each FAIL (the last one in `tsc`); restored |
+| Same, badge icon `aria-hidden` removed | `npx vitest run src/components` | Still PASS: Lucide marks its icons `aria-hidden` by default, so the outcome is unchanged |
+| Browser tests | `make e2e` after `make up` | PASS, 5 of 5 |
+
+Known and left for 2b.4:
+- Long template labels such as "Draf, belum dikirim ke penyedia" wrap inside the badge in a narrow column. The tests use these texts, so shortening them belongs to the copy pass.
+- The last row action on the template list is still cut off at the table edge.
+
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

@@ -6,6 +6,7 @@ import { Invitations } from './Invitations';
 import { Members } from './Members';
 import { inWorkspace, ROLE_NAMES, selectedWorkspace, workspaceQuery } from './queries';
 import { WorkspaceForm } from './WorkspaceForm';
+import { Loading } from '../../components/states';
 
 const ChooseLink = () => (
   <Link className="text-accent underline" to="/workspaces">
@@ -41,7 +42,7 @@ function Settings({ id }: { id: string }) {
     },
   });
 
-  if (workspace.isPending) return <p role="status">Memuat…</p>;
+  if (workspace.isPending) return <Loading />;
   if (workspace.isError) {
     return (
       <>
