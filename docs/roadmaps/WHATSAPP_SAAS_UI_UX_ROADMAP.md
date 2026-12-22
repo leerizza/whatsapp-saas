@@ -6,7 +6,8 @@
 | Received | 18 December 2026, from the owner |
 | Audited at | `main` = `e7f3e65`, after Sprint 2 closed |
 | Related | `docs/ROADMAP.md` Sprint 2b (UI foundation) |
-| Next step | The owner approves the phases in section 8, and the three decisions it names, before any application code changes. |
+| Additions | 22 December 2026, from a second audit on `e7f3e65` with screenshots: section 2.1, the import page, approval rules, the test-message note, the lifecycle alternative, D22 status. Marked "(22 Dec)" where they appear |
+| Next step | The owner approves the phases in section 8, and the decisions it names, before any application code changes. |
 
 ## Points to resolve during the audit
 The brief differs from approved documents in places. Per `CLAUDE.md`, each conflict gets a documented proposal, not a silent choice:
@@ -309,6 +310,7 @@ Facts were read from the repository on 18 December 2026 at `main` = `e7f3e65`, n
 | `/templates` | Template list, draft editor, submit, archive, sync | owner, admin, operator |
 | `/integrations` | WhatsApp account list, connect, validate, disconnect | owner, admin, operator |
 | `/settings` | Workspace, members, invitations | owner, admin |
+| `/contacts/import` | **Missing (22 Dec).** The five import operations of PR #24 are implemented and tested, but no page calls them; `UI_UX_GUIDELINES` lists this route with file, mapping, preview, confirm and result steps | — |
 
 ## 2. UI/UX Audit
 
@@ -331,6 +333,25 @@ Measured against the brief, not against taste.
 | Anti-slop rules already hold | Ada | — | No gradient, no glassmorphism, no emoji in navigation, radius is 6–8 px (`rounded-md`, `rounded-lg`), no decorative illustration |
 | Card is used for every group of information | Perlu diperbaiki | P2 | The brief names this. `Card` wraps each section on contacts, templates and integrations; some of those should be plain regions with a heading |
 
+### 2.1 Findings from screenshots (22 Dec)
+Ten screens were captured at 1440×900 and 390×844 in MOCK with synthetic data (sign-in, empty and filled workspace list, settings, integrations, empty and filled contacts, consent dialog, template form, template list), with a temporary Playwright script that was deleted afterwards. The images are not committed because they contain local test addresses; they are re-taken as the "before" set in 2b.4.
+
+| Finding | Status | Priority | Detail |
+|---|---|---|---|
+| No product identity | Perlu diperbaiki | **P0** | No name or mark in the sidebar or on the sign-in page; the sign-in page is a bare form on an empty page |
+| Theme switch and sign-out sit in the navigation | Perlu diperbaiki | **P0** | Full-width buttons at the bottom of the sidebar; at 390 px they wrap into the row of menu links. They belong in an account menu in the header |
+| Content is capped at 896 px | Perlu diperbaiki | **P0** | `max-w-4xl` leaves half a desktop screen empty while tables wrap names, dates and statuses onto two to five lines. On the template list the last action button is cut off at the table edge |
+| Every row carries three or four full buttons | Perlu diperbaiki | **P0** | Contacts: Persetujuan, Ubah, Arsipkan. Templates: Lihat, Ubah, Kirim ke penyedia, Arsipkan. They dominate the table; at 390 px the action column is off-screen with no cue that the table scrolls. Proposal: one visible primary action and a "…" menu |
+| Status text is a sentence | Perlu diperbaiki | P1 | "Draf, belum dikirim ke penyedia" wraps to five lines in a column. The badge should show a short label, with the detail in a tooltip or a detail line |
+| Borders are heavy everywhere | Perlu diperbaiki | **P0** | The single `--line` token must reach 3:1 for inputs, so every card and table divider is drawn at that strength too. Split it: a light decorative `--line` for dividers and cards, and `--line-strong` (the 3:1 value of section 3) for inputs and focusable boundaries |
+| Filters are misaligned | Perlu diperbaiki | P1 | The search hint sits under its input and pushes the other filters down |
+| Forms span the full width | Perlu diperbaiki | P1 | An 830 px input for a workspace name; forms should cap at about 480 px |
+| Explanatory paragraphs repeat the banner | Perlu diperbaiki | P1 | "Mode simulasi. Pengiriman template memakai penyedia tiruan…" under the heading repeats the MOCK banner |
+| "Peran Anda: …" sentences in page bodies | Perlu diperbaiki | P2 | Show the role once, in the account menu; keep the sentence only where it explains why data is hidden |
+| Native selects | Perlu diperbaiki | P2 | Look different per browser; acceptable for simple filters, not where an option needs a description |
+| Template form has no live preview | Belum ada | P1 | Preview exists only after saving ("Lihat"). A live preview must come from the server renderer of section 5, not a second one in the browser |
+| Contact details open in a dialog | Perlu diperbaiki | P2 | Consent history and actions fit a side panel that keeps the table visible |
+
 ## 3. Design System Specification
 
 The brief's palette was checked rather than assumed. Ratios are WCAG 2.2 contrast, computed from
@@ -348,6 +369,7 @@ the hex values; a border needs 3:1 against its own surface, text needs 4.5:1.
 | `--accent` as text | `#287D60` | surface / page | 5.01 / 4.70 |
 | `--muted` | `#51605A` (derived) | surface / page | 6.62 / 6.22 |
 | `--line` | `#7C8B84` (derived) | surface / page | 3.57 / 3.35 |
+| `--line-soft` (22 Dec) | `#D9DEDB` | decorative only | 1.36; no requirement for dividers and card borders that do not identify a control |
 | `--danger` | `#B91C1C` (kept) | surface | 6.47 |
 | `--notice` / `--on-notice` | `#FEF3C7` / `#78350F` (kept) | on-notice on notice | 8.15 |
 
@@ -385,9 +407,9 @@ checks each. The primary becomes the dark surface, which keeps the brief's hue f
 
 ### Decision needed from the owner
 
-**D22 is still PROPOSED** and this sprint lands on exactly that layer: shadcn/ui is used as a
+**D22 (corrected 22 Dec):** it was marked PROPOSED, but its own rule was that merging its pull request approves it, and PR #20 was merged on 17 December 2026; `DECISIONS.md` now records it as APPROVED. This sprint lands on exactly that layer: shadcn/ui is used as a
 component pattern over Radix with this project's tokens, rather than through its initialiser,
-which would write a second palette. Approving D22 keeps the token table above as the single
+which would write a second palette. D22 keeps the token table above as the single
 source. Choosing the canonical initialiser instead means re-deriving and re-checking every pair.
 
 One documentation fix: `ROADMAP.md` says "design tokens per D22", but D22 is about the component
@@ -433,8 +455,10 @@ Brief section 7 is a Sprint 3 deliverable. It is specified here so Sprint 3 buil
 | Recipient validation | Totals for: recipients, valid, invalid number, duplicate, opted out, and no consent for the stated purpose, each with the reason a contact was excluded | Belum ada, **P0 Sprint 3**. The pieces exist: `suppressions`, the consent reducer in `app/core/consent.py`, and E.164 normalisation in `app/core/phone.py` |
 | Interactive WhatsApp preview | A representative rendering with a chosen sample recipient, variables filled from that recipient's real data, unfilled variables marked, and an error when the mapping is invalid | Belum ada, **P0 Sprint 3** |
 | One renderer | The brief requires the preview to match what is sent. The renderer must therefore be the server's, not a second one in the browser. Sprint 3 adds a preview operation to the contract that returns the rendered components for one recipient; the page shows what the server returned | Belum ada, **P0 Sprint 3**, and a contract addition |
-| Test message | A send to an authorised internal number that never touches the campaign audience | Partly Ada: `make send-test` already does exactly this from a terminal, with a typed approval and an allowlist (D12). Exposing it in the UI needs an endpoint and an authorisation rule, **P1** |
+| Test message | A send to an authorised internal number that never touches the campaign audience | Partly Ada: `make send-test` already does exactly this from a terminal, with a typed approval and an allowlist (D12). Exposing it in the UI needs an endpoint and an authorisation rule, **P1**. (22 Dec) In META_TEST this conflicts with D12, which requires the owner's typed approval at a terminal for every real send: an in-app test needs a new decision. Recommendation: MOCK-only in the UI until UAT-021 passes. A test send never changes campaign state, never reserves the campaign budget and is audited as its own message |
 | Final confirmation | The send button is enabled only after template validation, recipient validation, required variables filled and an explicit confirmation; and the backend validates all of it again | Belum ada, **P0 Sprint 3**. `validate_campaign` and `confirm_campaign` are already in the contract and unimplemented |
+| Wizard steps (22 Dec) | Informasi, Penerima, Template dan variabel, Pratinjau dan validasi, Persetujuan (only when the switch is on), Jadwal dan kirim; monitoring is the campaign page. Each step has its own URL, and input is saved to the server draft (`PATCH /campaigns/{id}`) on each step, so going back or reloading keeps it. A change to audience, template or mapping after validation marks the preview stale, as TDD section 6 requires | Belum ada, **P0 Sprint 3** |
+| Confirmation conditions (22 Dec) | Besides the above: the preview is fresh (`preview_hash` matches the current revision), the template version is APPROVED, at least one recipient is eligible, approval is not required or granted for this revision, and the confirmation names the recipient count and the estimate. The cancel dialog keeps the approved sentence about accepted messages | Belum ada, **P0 Sprint 3** |
 
 Header, footer, image, document and button components in the preview are supported only for the
 template shapes the backend actually submits. Today that is a body component; anything else is
@@ -460,6 +484,13 @@ an approval record on the campaign rather than a new role system:
 | A material change after approval requires approval again | The immutable preview version already does this for the audience and template; extend it to the approval record so a new revision clears it |
 | Audit trail | `audit_logs` already records actor, action, resource and correlation id |
 
+Rules added on 22 Dec:
+- The approver cannot be the user who made the revision being approved.
+- The approval references `(campaign_id, revision, preview_hash)`, so it cannot carry over to changed content. Renaming is not material; audience, template version, mapping, schedule, budget and account are.
+- A rejection requires a reason, shown to the maker.
+- The switch is off by default and changed by the owner only, with an audit entry.
+- Start and schedule are refused by the backend, not only hidden in the page, while approval is required and missing.
+
 What this needs before implementation: a PRD change for the switch, an ERD line for the review
 entry, and a contract change for the approve and reject operations. **P1, Sprint 3**, after the
 campaign engine itself works. A separate role system is **P2** and needs its own owner decision,
@@ -475,6 +506,7 @@ because it touches `SECURITY.md`'s permission matrix and every endpoint's `x-rol
 | Campaign engine absent | Belum ada | **P0** | 13 operations, Sprint 3 |
 | Inbox, analytics, reports absent | Belum ada | P1 | 10 operations, Sprint 4 |
 | Automation, reconciliation, retention sweeper, audit log reader absent | Belum ada | P2 | 8 operations, Sprint 5 |
+| Contact import has no page (22 Dec) | Belum ada | **P0** | The API of PR #24 is complete and tested; the page is missing. It uses the existing contract, so it fits 2b without an API change |
 | Template preview supports a body component only | Perlu diperbaiki | P1 | Header, footer, buttons and media are not submitted yet either, so the preview and the submission must grow together |
 | No request rate limiting | Belum ada | P1 | `DECISIONS.md` already records this as a production gate |
 | Retention policy recorded, no sweeper | Belum ada | P1 | D23; Sprint 5 |
@@ -500,6 +532,8 @@ The stored values stay as the PRD defines them, because the ERD, the contract an
 use them. The brief's names become Indonesian labels in one place in the UI. Only Pending
 Approval is genuinely new, and it arrives with the approval switch.
 
+**Alternative for the owner to weigh (22 Dec).** Instead of a new PENDING_APPROVAL state, approval could be a separate field (`approval_status`: NOT_REQUIRED, PENDING, APPROVED, REJECTED) next to an unchanged state machine, with start and schedule refused unless it is NOT_REQUIRED or APPROVED. It leaves the PRD and TDD state machine untouched and keeps "rejected" representable without a new transition; its cost is one more column to read when showing a status. Either is consistent with the rest of this document; the choice belongs with the PRD change of section 6.
+
 ## 8. Implementation Phases
 
 Phase 2b is UI only: no API, schema or behaviour change, which is what `ROADMAP.md` already says.
@@ -511,6 +545,7 @@ Phase 2b is UI only: no API, schema or behaviour change, which is what `ROADMAP.
 | **2b.3 Shell** | Sidebar in the brief's two groups, header with the workspace switcher, page title and action region, MOCK banner kept | **P0** | Playwright at 360 px and desktop in both themes; keyboard path from skip link to first action |
 | **2b.4 Restyle** | Auth, workspaces, contacts, templates, integrations, settings on the new primitives, including the data table with filters | **P0** | Before and after screenshots per page; no behavioural change, so no API test changes |
 | **2b.5 Split** | "Pengguna dan Hak Akses" separated from `/settings` | P1 | Role tests unchanged |
+| **2b.6 Import page** (22 Dec) | `/contacts/import`: file, mapping, preview, confirm and result on the existing API, with row errors | **P0** | Browser test of the whole flow in MOCK; this adds behaviour to the page but none to the API |
 | 3 | Campaign engine, then the preview of section 5, then the approval of section 6 | P0 then P1 | Existing Sprint 3 UAT list |
 | 4 | Inbox, analytics, reports, and the navigation entries they unlock | P1 | Sprint 4 UAT list |
 | 5 | Automation, reconciliation, retention sweeper, audit reader | P2 | Sprint 5 UAT list |
@@ -525,6 +560,7 @@ Each 2b phase is one pull request, in that order. 2b.1 and 2b.2 are mechanical a
 | `@fontsource-variable/inter` | Self-hosted Inter, so no font CDN request and offline development keeps working | To add in 2b.1 |
 | `lucide-react` | Icons | Already installed |
 | `@radix-ui/react-dialog`, `clsx`, `tailwind-merge`, `class-variance-authority` | The component pattern of D22 | Already installed |
+| A Radix dropdown-menu primitive for row actions and the account menu (22 Dec) | The "…" row menu and the header account menu | To add in 2b.2, version verified and pinned then |
 | A Radix dropdown or popover primitive for the workspace switcher | A menu needs focus trapping and keyboard support | To evaluate in 2b.3; a native `<select>` is the fallback and needs nothing |
 | Owner decisions | D22 approval; the token decision from section 3; approval for the IA that hides Penagihan until Phase 2 | Pending |
 
@@ -560,6 +596,9 @@ Phase 2b is done when all of these hold:
 9. No API request, response, schema, migration or `x-roles` value changed: `make check` shows the
    contract and generated types untouched, and the integration suite passes unchanged.
 10. Copy follows brief section 4; no page gains promotional text.
+11. (22 Dec) Every finding of section 2.1 marked P0 is resolved; the others are resolved or listed as deferred with a reason.
+12. (22 Dec) At 360 px, row actions stay reachable without discovering a hidden horizontal scroll.
+13. (22 Dec) The import flow completes file, mapping, preview and commit in MOCK and shows row errors.
 
 ## 12. Testing Strategy
 
