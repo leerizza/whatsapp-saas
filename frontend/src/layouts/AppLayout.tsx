@@ -5,7 +5,6 @@ import {
   FileText,
   LogOut,
   Menu as MenuIcon,
-  MessagesSquare,
   Moon,
   Plug,
   Settings,
@@ -36,6 +35,7 @@ import {
   workspacesQuery,
 } from '../features/workspaces/queries';
 import { auth } from '../lib/supabase';
+import { Brand } from '../components/brand';
 import { applyTheme, currentTheme } from '../lib/theme';
 
 /**
@@ -61,14 +61,6 @@ const GROUPS: { label: string; links: [to: string, text: string, icon: LucideIco
 ];
 
 // The product name is still an open decision (DECISIONS.md); this is the current app title.
-function Brand() {
-  return (
-    <p className="flex items-center gap-2 px-3 font-semibold">
-      <MessagesSquare className="size-5 text-accent" aria-hidden />
-      Kampanye WhatsApp
-    </p>
-  );
-}
 
 function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   return (
@@ -112,7 +104,7 @@ function MobileNavigation() {
         />
       </SheetTrigger>
       <SheetContent title="Menu">
-        <Brand />
+        <Brand className="px-3" />
         <Navigation
           onNavigate={() => {
             setOpen(false);
@@ -226,7 +218,7 @@ export function AppLayout() {
         Lewati ke konten
       </a>
       <aside className="hidden border-r border-line-soft bg-surface py-4 md:sticky md:top-0 md:flex md:h-screen md:flex-col md:gap-6 md:px-3">
-        <Brand />
+        <Brand className="px-3" />
         <Navigation />
       </aside>
       <div className="min-w-0">

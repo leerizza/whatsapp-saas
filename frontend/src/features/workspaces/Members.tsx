@@ -46,7 +46,7 @@ export function Members({ workspaceId }: { workspaceId: string }) {
         }
         success={update.isSuccess ? 'Anggota diperbarui.' : undefined}
       />
-      <ul className="divide-y divide-line/40">
+      <ul className="divide-y divide-line-soft">
         {members.data?.pages
           .flatMap((page) => page.items)
           .map((member) => (
@@ -63,6 +63,7 @@ export function Members({ workspaceId }: { workspaceId: string }) {
                 <>
                   <span>Cabut akses?</span>
                   <Button
+                    size="sm"
                     variant="danger"
                     disabled={update.isPending}
                     autoFocus
@@ -73,6 +74,7 @@ export function Members({ workspaceId }: { workspaceId: string }) {
                     Ya, cabut
                   </Button>
                   <Button
+                    size="sm"
                     variant="secondary"
                     onClick={() => {
                       setConfirming(undefined);
@@ -95,6 +97,7 @@ export function Members({ workspaceId }: { workspaceId: string }) {
                     }}
                   />
                   <Button
+                    size="sm"
                     variant="danger"
                     aria-label={`Cabut akses ${member.email}`}
                     onClick={() => {

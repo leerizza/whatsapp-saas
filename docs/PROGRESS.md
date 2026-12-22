@@ -689,5 +689,26 @@ Not in this part, and still open for 2b.4: the auth, workspace list, integration
 | Browser tests | `make e2e` after `make up` | PASS, 5 of 5, axe clean in both themes at 360 and 1440 px |
 | Screenshots | Temporary Playwright script, MOCK, synthetic data, deleted after the run | Reviewed: contacts, row menu, templates, integrations, settings, contacts at 360 px. Not committed. |
 
+### Sprint 2b, phase 2b.4 (restyle, second part): 23 December 2026 (macOS)
+Branch `feat/2b4-rest`. Approved by the owner ("lanjut sisa 2b.4"). No API, schema or server behaviour change. This closes the open items listed under the first part.
+
+What changed:
+- **Sign-in, registration and reset pages:** the product mark above a framed panel. The mark is shared with the sidebar through `components/brand.tsx`.
+- **Integrations:**
+  - The "Mode pengiriman" card is gone. The MOCK banner already says what it said. The note that credentials and mode are set on the server, and that tokens never appear on the page, is now the page description.
+  - In META_TEST, the test-mode sentence stays as a note, because the banner shows only in MOCK.
+  - Each account is its own panel, two per row on wide screens, with smaller buttons.
+- **Workspace list:** a framed list with the role under the name, and smaller "Buka" buttons.
+- **Members and invitations:** smaller row buttons.
+- **Borders:** every remaining `line/40` border now uses `line-soft`.
+- **Contacts table on phones:** names keep a minimum width, so a long name no longer wraps into many short lines. The table scrolls sideways instead.
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract | `make check` | PASS |
+| Component tests | `npm test` | PASS, 66, no test changes |
+| Browser tests | `make e2e` | PASS, 5 of 5, axe clean in both themes at 360 and 1440 px |
+| Screenshots | Temporary Playwright script, MOCK, synthetic data, deleted after the run | Reviewed: sign-in, workspace list, integrations, settings, integrations at 360 px. Not committed. |
+
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

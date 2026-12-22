@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { Loading } from '../../components/states';
-import { Button, Card, Status } from '../../components/ui';
+import { Button, Card, Section, Status } from '../../components/ui';
 import { api, messageOf, unwrap, type Schemas } from '../../lib/api';
 import { myInvitationsQuery, ROLE_NAMES, selectWorkspace, workspacesQuery } from './queries';
 import { WorkspaceForm } from './WorkspaceForm';
@@ -64,34 +64,43 @@ export function WorkspacesPage() {
           <Status error={accept.isError ? messageOf(accept.error) : undefined} />
         </Card>
       )}
-      <Card title="Workspace Anda">
+      <Section title="Workspace Anda">
         {workspaces.isPending && <Loading />}
         <Status error={workspaces.isError ? messageOf(workspaces.error) : undefined} />
         {workspaces.isSuccess && items.length === 0 && (
           <p className="text-muted">Belum ada workspace. Buat yang pertama di bawah.</p>
         )}
-        <ul className="space-y-2">
-          {items.map((workspace) => (
-            <li key={workspace.id} className="flex flex-wrap items-center justify-between gap-2">
-              <span>
-                <strong>{workspace.name}</strong> · {ROLE_NAMES[workspace.role]}
-              </span>
-              <Button
-                variant="secondary"
-                aria-label={`Buka ${workspace.name}`}
-                onClick={() => open(workspace.id)}
+        {items.length > 0 && (
+          <ul className="divide-y divide-line-soft rounded-md border border-line-soft bg-surface">
+            {items.map((workspace) => (
+              <li
+                key={workspace.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
               >
-                Buka
-              </Button>
-            </li>
-          ))}
-        </ul>
+                <span className="min-w-0">
+                  <span className="font-medium">{workspace.name}</span>
+                  <span className="block text-caption text-muted">
+                    {ROLE_NAMES[workspace.role]}
+                  </span>
+                </span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-label={`Buka ${workspace.name}`}
+                  onClick={() => open(workspace.id)}
+                >
+                  Buka
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
         {workspaces.hasNextPage && (
           <Button variant="secondary" onClick={() => workspaces.fetchNextPage()}>
             Muat lebih banyak
           </Button>
         )}
-      </Card>
+      </Section>
       <Card title="Buat workspace">
         <WorkspaceForm
           submitLabel="Buat workspace"
