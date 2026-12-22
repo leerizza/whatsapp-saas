@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
+import { Loading } from '../../components/states';
 import { Button, Card, Status } from '../../components/ui';
 import { api, messageOf, unwrap, type Schemas } from '../../lib/api';
 import { myInvitationsQuery, ROLE_NAMES, selectWorkspace, workspacesQuery } from './queries';
@@ -63,7 +64,7 @@ export function WorkspacesPage() {
         </Card>
       )}
       <Card title="Workspace Anda">
-        {workspaces.isPending && <p role="status">Memuat…</p>}
+        {workspaces.isPending && <Loading />}
         <Status error={workspaces.isError ? messageOf(workspaces.error) : undefined} />
         {workspaces.isSuccess && items.length === 0 && (
           <p className="text-muted">Belum ada workspace. Buat yang pertama di bawah.</p>

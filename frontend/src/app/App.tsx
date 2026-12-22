@@ -12,23 +12,24 @@ import { SettingsPage } from '../features/workspaces/SettingsPage';
 import { WorkspacesPage } from '../features/workspaces/WorkspacesPage';
 import { AppLayout } from '../layouts/AppLayout';
 import { useSession } from '../lib/session';
+import { Loading } from '../components/states';
 
-const Loading = () => (
-  <p role="status" className="p-4">
-    Memuat…
-  </p>
+const Waiting = () => (
+  <div className="p-4">
+    <Loading />
+  </div>
 );
 
 /** Convenience only. The API enforces access on every request. */
 function SignedIn() {
   const session = useSession();
-  if (session === undefined) return <Loading />;
+  if (session === undefined) return <Waiting />;
   return session ? <AppLayout /> : <Navigate to="/login" replace />;
 }
 
 function SignedOut() {
   const session = useSession();
-  if (session === undefined) return <Loading />;
+  if (session === undefined) return <Waiting />;
   return session ? <Navigate to="/workspaces" replace /> : <Outlet />;
 }
 

@@ -18,7 +18,9 @@ import {
   TableHeader,
   TableRow,
 } from '../../components/table';
-import { Button, Card, Field, Select, Status } from '../../components/ui';
+import { Empty, ErrorState, Loading } from '../../components/states';
+import { Badge, StatusBadge } from '../../components/status';
+import { Button, Card, Field, Select, Status, Textarea } from '../../components/ui';
 import { api, messageOf, unwrap, workspaceHeader } from '../../lib/api';
 import { text, useSubmit } from '../auth/useSubmit';
 import { withKey } from '../contacts/queries';
@@ -29,7 +31,6 @@ import {
   CATEGORIES,
   hasOtherParts,
   LANGUAGES,
-  TEMPLATE_STATUS,
   templatesQuery,
   withBody,
   type Template,
@@ -63,8 +64,11 @@ export function TemplatesPage() {
 function Templates({ workspaceId }: { workspaceId: string }) {
   const workspace = useQuery(workspaceQuery(workspaceId));
   const me = useQuery(meQuery);
-  if (workspace.isPending) return <p role="status">Memuat…</p>;
-  if (workspace.isError) return <Status error={messageOf(workspace.error)} />;
+  if (workspace.isPending) return <Loading />;
+  if (workspace.isError)
+    return (
+      <ErrorState error={messageOf(workspace.error)} onRetry={() => void workspace.refetch()} />
+    );
   const { role } = workspace.data;
   if (!READERS.has(role)) {
     return (
@@ -152,9 +156,11 @@ function TemplateList({
         </p>
       )}
 
-      {templates.isPending && <p role="status">Memuat template…</p>}
-      {templates.isError && <Status error={messageOf(templates.error)} />}
-      {templates.isSuccess && items.length === 0 && <p role="status">Belum ada template.</p>}
+      {templates.isPending && <Loading>Memuat template…</Loading>}
+      {templates.isError && (
+        <ErrorState error={messageOf(templates.error)} onRetry={() => void templates.refetch()} />
+      )}
+      {templates.isSuccess && items.length === 0 && <Empty>Belum ada template.</Empty>}
       {items.length > 0 && (
         <Table>
           <TableCaption>Template dalam workspace ini</TableCaption>
@@ -182,11 +188,14 @@ function TemplateList({
                       template.category}
                   </TableCell>
                   <TableCell>{template.version}</TableCell>
-                  <TableCell className={TEMPLATE_STATUS[template.status].tone}>
-                    {submitting === 'waiting' && 'Sedang diajukan…'}
-                    {submitting === 'unsettled' &&
-                      'Belum ada jawaban pengajuan. Selaraskan template untuk memastikannya.'}
-                    {!submitting && TEMPLATE_STATUS[template.status].text}
+                  <TableCell>
+                    {submitting === 'waiting' && <Badge tone="progress">Sedang diajukan…</Badge>}
+                    {submitting === 'unsettled' && (
+                      <Badge tone="warning">
+                        Belum ada jawaban pengajuan. Selaraskan template untuk memastikannya.
+                      </Badge>
+                    )}
+                    {!submitting && <StatusBadge kind="template" value={template.status} />}
                   </TableCell>
                   <TableCell className="space-x-2 whitespace-nowrap">
                     <TemplatePreview template={template} />
@@ -238,8 +247,8 @@ function TemplatePreview({ template }: { template: Template }) {
         <DialogHeader>
           <DialogTitle>{template.name}</DialogTitle>
         </DialogHeader>
-        <p className={TEMPLATE_STATUS[template.status].tone}>
-          {TEMPLATE_STATUS[template.status].text}
+        <p>
+          <StatusBadge kind="template" value={template.status} />
         </p>
         <p className="mt-2 whitespace-pre-wrap rounded-sm border border-line/40 p-3">
           {bodyText(template) || 'Template ini tidak memiliki bagian isi.'}
@@ -344,24 +353,15 @@ function TemplateForm({
             defaultValue={template ? template.category : 'UTILITY'}
             options={CATEGORIES}
           />
-          <div className="space-y-1">
-            <label htmlFor="template-body" className="block font-medium">
-              Isi pesan
-            </label>
-            <textarea
-              id="template-body"
-              name="body"
-              required
-              rows={4}
-              maxLength={1024}
-              defaultValue={template ? bodyText(template) : ''}
-              className="w-full rounded-sm border border-line bg-surface px-3 py-2 text-ink"
-              aria-describedby="template-body-hint"
-            />
-            <p id="template-body-hint" className="text-muted">
-              Gunakan {'{{1}}'} untuk bagian yang diisi saat pengiriman.
-            </p>
-          </div>
+          <Textarea
+            label="Isi pesan"
+            name="body"
+            required
+            rows={4}
+            maxLength={1024}
+            defaultValue={template ? bodyText(template) : ''}
+            hint="Gunakan {{1}} untuk bagian yang diisi saat pengiriman."
+          />
           <Status error={error} />
           <DialogFooter>
             <Button

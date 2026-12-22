@@ -19,13 +19,14 @@ import {
   TableHeader,
   TableRow,
 } from '../../components/table';
+import { Empty, ErrorState, Loading } from '../../components/states';
+import { StatusBadge, statusText } from '../../components/status';
 import { Button, Card, Field, Select, Status } from '../../components/ui';
 import { api, messageOf, unwrap, workspaceHeader } from '../../lib/api';
 import { text, useSubmit } from '../auth/useSubmit';
 import { ROLE_NAMES, selectedWorkspace, workspaceQuery } from '../workspaces/queries';
 import {
   CONSENT_SCOPES,
-  CONSENT_STATUS,
   consentQuery,
   contactQuery,
   contactsQuery,
@@ -63,8 +64,11 @@ export function ContactsPage() {
 
 function Contacts({ workspaceId }: { workspaceId: string }) {
   const workspace = useQuery(workspaceQuery(workspaceId));
-  if (workspace.isPending) return <p role="status">Memuat…</p>;
-  if (workspace.isError) return <Status error={messageOf(workspace.error)} />;
+  if (workspace.isPending) return <Loading />;
+  if (workspace.isError)
+    return (
+      <ErrorState error={messageOf(workspace.error)} onRetry={() => void workspace.refetch()} />
+    );
   const { role, timezone } = workspace.data;
   if (!READERS.has(role)) {
     return (
@@ -139,9 +143,9 @@ function ContactList({
           }}
           options={[
             ['', 'Semua status'],
-            ['GRANTED', CONSENT_STATUS.GRANTED.text],
-            ['REVOKED', CONSENT_STATUS.REVOKED.text],
-            ['UNKNOWN', CONSENT_STATUS.UNKNOWN.text],
+            ['GRANTED', statusText('consent', 'GRANTED')],
+            ['REVOKED', statusText('consent', 'REVOKED')],
+            ['UNKNOWN', statusText('consent', 'UNKNOWN')],
           ]}
         />
         <Select
@@ -158,10 +162,12 @@ function ContactList({
         {manager && <ContactForm workspaceId={workspaceId} />}
       </div>
 
-      {contacts.isPending && <p role="status">Memuat kontak…</p>}
-      {contacts.isError && <Status error={messageOf(contacts.error)} />}
+      {contacts.isPending && <Loading>Memuat kontak…</Loading>}
+      {contacts.isError && (
+        <ErrorState error={messageOf(contacts.error)} onRetry={() => void contacts.refetch()} />
+      )}
       {contacts.isSuccess && items.length === 0 && (
-        <p role="status">Belum ada kontak yang cocok dengan penyaring ini.</p>
+        <Empty>Belum ada kontak yang cocok dengan penyaring ini.</Empty>
       )}
       {items.length > 0 && (
         <Table>
@@ -181,8 +187,8 @@ function ContactList({
               <TableRow key={contact.id}>
                 <TableCell>{contact.full_name}</TableCell>
                 <TableCell>{contact.phone_number ?? 'Tanpa nomor'}</TableCell>
-                <TableCell className={CONSENT_STATUS[contact.consent_status].tone}>
-                  {CONSENT_STATUS[contact.consent_status].text}
+                <TableCell>
+                  <StatusBadge kind="consent" value={contact.consent_status} />
                 </TableCell>
                 <TableCell>{contact.tags.join(', ') || '—'}</TableCell>
                 <TableCell>{formatMoment(contact.updated_at, timezone)}</TableCell>
@@ -237,7 +243,7 @@ function ContactForm({ workspaceId, contact }: { workspaceId: string; contact?: 
         <DialogHeader>
           <DialogTitle>{editing ? 'Ubah kontak' : 'Kontak baru'}</DialogTitle>
         </DialogHeader>
-        {editing && current.isFetching && <p role="status">Memuat kontak…</p>}
+        {editing && current.isFetching && <Loading>Memuat kontak…</Loading>}
         {editing && !current.isFetching && current.isError && (
           <Status error={messageOf(current.error)} />
         )}
@@ -463,8 +469,8 @@ function ConsentPanel({
         <DialogHeader>
           <DialogTitle>Persetujuan {contact.full_name}</DialogTitle>
         </DialogHeader>
-        <p className={CONSENT_STATUS[contact.consent_status].tone}>
-          Status sekarang: {CONSENT_STATUS[contact.consent_status].text}
+        <p>
+          Status sekarang: <StatusBadge kind="consent" value={contact.consent_status} />
         </p>
 
         {manager && (
@@ -507,8 +513,10 @@ function ConsentPanel({
         {manager ? (
           <div className="mt-4 border-t border-line/40 pt-4">
             <h3 className="font-medium">Riwayat</h3>
-            {history.isPending && <p role="status">Memuat riwayat…</p>}
-            {history.isError && <Status error={messageOf(history.error)} />}
+            {history.isPending && <Loading>Memuat riwayat…</Loading>}
+            {history.isError && (
+              <ErrorState error={messageOf(history.error)} onRetry={() => void history.refetch()} />
+            )}
             {history.isSuccess && events.length === 0 && <p>Belum ada catatan.</p>}
             <ul className="space-y-1">
               {events.map((event) => (
@@ -545,9 +553,11 @@ function Groups({ workspaceId, manager }: { workspaceId: string; manager: boolea
       ) : (
         <p className="text-muted">Hanya pemilik dan admin yang dapat mengubah grup.</p>
       )}
-      {groups.isPending && <p role="status">Memuat grup…</p>}
-      {groups.isError && <Status error={messageOf(groups.error)} />}
-      {groups.isSuccess && items.length === 0 && <p role="status">Belum ada grup.</p>}
+      {groups.isPending && <Loading>Memuat grup…</Loading>}
+      {groups.isError && (
+        <ErrorState error={messageOf(groups.error)} onRetry={() => void groups.refetch()} />
+      )}
+      {groups.isSuccess && items.length === 0 && <Empty>Belum ada grup.</Empty>}
       <ul className="space-y-2">
         {items.map((group) => (
           <li key={group.id} className="flex flex-wrap items-center gap-2">
@@ -765,9 +775,13 @@ function GroupMembers({ workspaceId, group }: { workspaceId: string; group: Grou
         <DialogHeader>
           <DialogTitle>Anggota grup {group.name}</DialogTitle>
         </DialogHeader>
-        {(members.isPending || !loaded) && <p role="status">Memuat anggota…</p>}
-        {members.isError && <Status error={messageOf(members.error)} />}
-        {contacts.isError && <Status error={messageOf(contacts.error)} />}
+        {(members.isPending || !loaded) && <Loading>Memuat anggota…</Loading>}
+        {members.isError && (
+          <ErrorState error={messageOf(members.error)} onRetry={() => void members.refetch()} />
+        )}
+        {contacts.isError && (
+          <ErrorState error={messageOf(contacts.error)} onRetry={() => void contacts.refetch()} />
+        )}
         {loaded && (
           <fieldset className="space-y-2">
             <legend className="sr-only">Pilih kontak</legend>

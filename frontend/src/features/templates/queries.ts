@@ -4,20 +4,6 @@ import { api, unwrap, workspaceHeader, type Schemas } from '../../lib/api';
 export type Template = Schemas['Template'];
 export type TemplateInput = Schemas['TemplateInput'];
 
-/** Text first, colour second: a template status is never shown by colour alone. */
-export const TEMPLATE_STATUS: Record<
-  NonNullable<Template['status']>,
-  { text: string; tone: string }
-> = {
-  DRAFT: { text: 'Draf, belum dikirim ke penyedia', tone: 'text-muted' },
-  PENDING: { text: 'Menunggu peninjauan penyedia', tone: 'text-muted' },
-  APPROVED: { text: 'Disetujui', tone: 'text-accent' },
-  REJECTED: { text: 'Ditolak penyedia', tone: 'text-danger' },
-  PAUSED: { text: 'Dijeda penyedia', tone: 'text-danger' },
-  DISABLED: { text: 'Tidak dapat dipakai', tone: 'text-danger' },
-  ARCHIVED: { text: 'Diarsipkan', tone: 'text-muted' },
-};
-
 export const CATEGORIES = [
   ['UTILITY', 'Utilitas (transaksional)'],
   ['MARKETING', 'Pemasaran'],

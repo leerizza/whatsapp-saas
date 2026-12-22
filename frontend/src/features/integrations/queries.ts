@@ -3,21 +3,6 @@ import { api, unwrap, workspaceHeader, type Schemas } from '../../lib/api';
 
 export type Account = Schemas['Account'];
 
-/** Text first, colour second: status is never shown by colour alone. */
-export const ACCOUNT_STATUS: Record<Account['status'], { text: string; tone: string }> = {
-  PENDING: { text: 'Menunggu validasi', tone: 'text-muted' },
-  CONNECTED: { text: 'Terhubung', tone: 'text-accent' },
-  DISCONNECTED: { text: 'Terputus', tone: 'text-muted' },
-  RESTRICTED: { text: 'Dibatasi', tone: 'text-danger' },
-  ERROR: { text: 'Gagal divalidasi', tone: 'text-danger' },
-};
-
-export const WEBHOOK_STATUS: Record<string, string> = {
-  UNKNOWN: 'Belum diketahui',
-  ACTIVE: 'Aktif',
-  ERROR: 'Bermasalah',
-};
-
 export const accountsQuery = (workspaceId: string) =>
   infiniteQueryOptions({
     queryKey: ['workspace', workspaceId, 'accounts'],
