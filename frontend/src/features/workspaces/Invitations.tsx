@@ -94,7 +94,7 @@ export function Invitations({ workspaceId }: { workspaceId: string }) {
       {invitations.data?.pages[0]?.items.length === 0 && (
         <p className="text-muted">Tidak ada undangan yang menunggu.</p>
       )}
-      <ul className="divide-y divide-line/40">
+      <ul className="divide-y divide-line-soft">
         {invitations.data?.pages
           .flatMap((page) => page.items)
           .map((invitation) => (
@@ -103,6 +103,7 @@ export function Invitations({ workspaceId }: { workspaceId: string }) {
                 {invitation.email} · {ROLE_NAMES[invitation.role]}
               </span>
               <Button
+                size="sm"
                 variant="secondary"
                 disabled={cancel.isPending}
                 aria-label={`Batalkan undangan ${invitation.email}`}

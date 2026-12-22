@@ -190,7 +190,7 @@ function ContactList({
           <TableBody>
             {items.map((contact) => (
               <TableRow key={contact.id}>
-                <TableCell className="font-medium">{contact.full_name}</TableCell>
+                <TableCell className="min-w-40 font-medium">{contact.full_name}</TableCell>
                 <TableCell className="whitespace-nowrap tabular-nums">
                   {contact.phone_number ?? 'Tanpa nomor'}
                 </TableCell>

@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { ErrorState, Loading } from '../../components/states';
 import { StatusBadge, type WebhookStatus } from '../../components/status';
-import { Button, Card, Field, Status } from '../../components/ui';
+import { Button, Card, Field, Section, Status } from '../../components/ui';
 import { api, messageOf, unwrap, workspaceHeader, type Schemas } from '../../lib/api';
 import { text } from '../auth/useSubmit';
 import { meQuery, ROLE_NAMES, selectedWorkspace, workspaceQuery } from '../workspaces/queries';
@@ -17,7 +17,10 @@ export function IntegrationsPage() {
   const id = selectedWorkspace();
   return (
     <>
-      <PageHeader title="Integrasi WhatsApp" />
+      <PageHeader
+        title="Integrasi WhatsApp"
+        description="Kredensial dan mode pengiriman diatur di server. Token akses tidak pernah dimasukkan atau ditampilkan di halaman ini."
+      />
       {id ? (
         <Integrations workspaceId={id} />
       ) : (
@@ -63,25 +66,13 @@ function Integrations({ workspaceId }: { workspaceId: string }) {
   );
 }
 
+/** MOCK is announced by the banner of every page; only the test mode needs saying here. */
 function ModeNotice({ mode }: { mode: string | undefined }) {
-  if (mode === undefined) return null;
+  if (mode !== 'META_TEST') return null;
   return (
-    <Card title="Mode pengiriman">
-      {mode === 'MOCK' ? (
-        <p>
-          Simulasi. Validasi dan pengiriman memakai penyedia tiruan; tidak ada yang terkirim ke
-          Meta.
-        </p>
-      ) : (
-        <p>
-          Uji Meta. Hanya akun uji dan nomor penerima yang diizinkan di server yang dapat dipakai.
-        </p>
-      )}
-      <p className="text-muted">
-        Token akses tidak pernah dimasukkan atau ditampilkan di sini; kredensial disimpan di server.
-        Mode diatur oleh server, bukan dari halaman ini.
-      </p>
-    </Card>
+    <p role="note" className="rounded-md border border-line-soft bg-surface p-3">
+      Uji Meta. Hanya akun uji dan nomor penerima yang diizinkan di server yang dapat dipakai.
+    </p>
   );
 }
 
@@ -158,7 +149,7 @@ function Accounts({
   });
 
   return (
-    <Card title="Akun WhatsApp">
+    <Section title="Akun WhatsApp">
       {accounts.isPending && <Loading />}
       <Status
         error={
@@ -181,10 +172,13 @@ function Accounts({
       {accounts.isSuccess && items.length === 0 && (
         <p>Belum ada akun yang terhubung.{owner && ' Hubungkan akun pertama di bawah.'}</p>
       )}
-      <ul className="divide-y divide-line/40">
+      <ul className="grid gap-3 lg:grid-cols-2">
         {items.map((account) => {
           return (
-            <li key={account.id} className="space-y-2 py-3">
+            <li
+              key={account.id}
+              className="space-y-3 rounded-md border border-line-soft bg-surface p-4"
+            >
               <div className="flex flex-wrap items-baseline gap-x-3">
                 <h3 className="font-semibold">{account.label}</h3>
                 <span>
@@ -198,7 +192,7 @@ function Accounts({
                   pembayaran, profil dan verifikasi bisnis di Meta, lalu validasi lagi.
                 </p>
               )}
-              <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-muted">
+              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 [&_dt]:text-muted">
                 <dt>Phone number ID</dt>
                 <dd className="break-all">{account.phone_number_id}</dd>
                 <dt>WABA ID</dt>
@@ -221,6 +215,7 @@ function Accounts({
                     <>
                       <span>Putuskan {account.label}? Pengiriman dari nomor ini berhenti.</span>
                       <Button
+                        size="sm"
                         variant="danger"
                         autoFocus
                         disabled={action.isPending}
@@ -231,6 +226,7 @@ function Accounts({
                         Ya, putuskan
                       </Button>
                       <Button
+                        size="sm"
                         variant="secondary"
                         onClick={() => {
                           setConfirming(undefined);
@@ -242,6 +238,7 @@ function Accounts({
                   ) : (
                     <>
                       <Button
+                        size="sm"
                         variant="secondary"
                         aria-label={`Validasi ${account.label}`}
                         disabled={action.isPending || isWaiting(account.id)}
@@ -252,6 +249,7 @@ function Accounts({
                         {isWaiting(account.id) ? 'Memvalidasi…' : 'Validasi'}
                       </Button>
                       <Button
+                        size="sm"
                         variant="danger"
                         aria-label={`Putuskan ${account.label}`}
                         onClick={() => {
@@ -273,7 +271,7 @@ function Accounts({
           Muat lebih banyak
         </Button>
       )}
-    </Card>
+    </Section>
   );
 }
 
