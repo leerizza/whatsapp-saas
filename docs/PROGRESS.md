@@ -746,6 +746,7 @@ Found when the owner switched to the Kapso sandbox. `compose.yaml` lists each va
 |---|---|---|
 | New guard | `pytest tests/unit/test_settings.py -k compose`: every `META_*`, `MESSAGING_*` and the suppression key must appear in `compose.yaml` | PASS with the fix; FAILS with the old `compose.yaml` (`['META_TEST_PROVIDER']`) |
 | Lint, types, contract | `make check` | PASS |
+
 ### First real send through our own outbox: Kapso sandbox (D25), 23 December 2026 (macOS)
 The owner configured `.env` (`MESSAGING_MODE=META_TEST`, `META_TEST_PROVIDER=KAPSO`, the Kapso key, the sandbox phone number and WABA IDs, and an allowlisted phone activated in the sandbox). Claude never saw the key or the IDs: settings were checked by presence and length only.
 
