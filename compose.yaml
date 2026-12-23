@@ -25,6 +25,8 @@ services:
       META_TEST_PHONE_NUMBER_ID: ${META_TEST_PHONE_NUMBER_ID:-}
       META_TEST_ACCESS_TOKEN: ${META_TEST_ACCESS_TOKEN:-}
       META_TEST_RECIPIENT_ALLOWLIST: ${META_TEST_RECIPIENT_ALLOWLIST:-}
+      # META (default) or KAPSO, the sandbox proxy for the text test send (D25).
+      META_TEST_PROVIDER: ${META_TEST_PROVIDER:-META}
       SUPPRESSION_HASH_KEY: ${SUPPRESSION_HASH_KEY:-}
       # Private storage for uploaded contact files (D23). Inside a container the gateway
       # is reached by host name, not by 127.0.0.1.
