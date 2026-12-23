@@ -30,14 +30,30 @@ from app.integrations.whatsapp.base import (
 
 Outcome = Literal["ACCEPT", "REJECT", "RATE_LIMIT", "TIMEOUT"]
 
+# Simulated review verdicts by template name (D33), like a payment sandbox's test cards.
+REVIEW_PREFIXES: dict[str, TemplateStatus] = {
+    "mock_approved_": "APPROVED",
+    "mock_rejected_": "REJECTED",
+}
+
+
+def simulated_review(name: str) -> TemplateStatus:
+    for prefix, status in REVIEW_PREFIXES.items():
+        if name.startswith(prefix):
+            return status
+    return "PENDING"
+
 
 @dataclass
 class MockScenario:
     """Outcome per recipient (phone or user ID) and account status per phone number ID.
 
     `template_status` is what a submitted template becomes, by name; the default is the
-    PENDING that a real provider answers with. `refuse_templates` holds names the provider
-    rejects outright. `provider_templates` is what a sync finds, by phone number ID.
+    PENDING that a real provider answers with. Without an entry, a name that starts with one
+    of `REVIEW_PREFIXES` is decided at once, so the local stack and browser tests can reach an
+    approved template (D33). This is the simulator only: no other adapter reads it.
+    `refuse_templates` holds names the provider rejects outright. `provider_templates` is
+    what a sync finds, by phone number ID.
     """
 
     outcomes: dict[str, Outcome] = field(default_factory=dict)
@@ -110,7 +126,7 @@ class MockAdapter:
         if reason is not None:
             return TemplateRefused(reason=reason, retryable=False, code="MOCK")
         self.submitted.append(draft)
-        status = self.scenario.template_status.get(draft.name, "PENDING")
+        status = self.scenario.template_status.get(draft.name, simulated_review(draft.name))
         digest = hashlib.sha256(f"{draft.name}:{draft.language}".encode()).hexdigest()[:24]
         return TemplateSubmitted(
             # An edit keeps the ID, as it does at the real provider.

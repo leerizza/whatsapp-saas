@@ -261,8 +261,17 @@ export function inputOf(campaign: Campaign): CampaignInput {
   };
 }
 
-/** Polling that slows down: 2 s, then a little longer each time, at most 30 s. */
-export const backoff = (updates: number) => Math.min(2000 * 1.5 ** updates, 30_000);
+/**
+ * Polling that slows down with the time the page has been watching, not with the number of
+ * updates (the wizard's saves would otherwise start it at its slowest): every 2 s for the
+ * first 30 s, every 5 s up to 2 minutes, every 15 s up to 10 minutes, then every 30 s.
+ */
+export function backoff(watchingMs: number) {
+  if (watchingMs < 30_000) return 2_000;
+  if (watchingMs < 120_000) return 5_000;
+  if (watchingMs < 600_000) return 15_000;
+  return 30_000;
+}
 
 const CODES: Record<string, string> = {
   ...EXCLUSION_NAMES,

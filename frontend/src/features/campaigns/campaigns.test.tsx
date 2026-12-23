@@ -7,7 +7,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { App } from '../../app/App';
 import { SessionProvider } from '../../app/SessionProvider';
 import type { Schemas } from '../../lib/api';
-import { placeholders, zonedToUtc } from './queries';
+import { backoff, placeholders, zonedToUtc } from './queries';
 
 const { auth } = vi.hoisted(() => ({
   auth: {
@@ -412,6 +412,12 @@ test('the owner sets the monthly limit in Rupiah', async () => {
     frequency_cap: 1,
     quiet_hours: { start: '21:00', end: '08:00' },
   });
+});
+
+test('polling starts fast and slows with watching time, not with earlier saves', () => {
+  expect([0, 29_999, 30_000, 119_999, 120_000, 599_999, 600_000, 3_600_000].map(backoff)).toEqual([
+    2_000, 2_000, 5_000, 5_000, 15_000, 15_000, 30_000, 30_000,
+  ]);
 });
 
 test('placeholders and workspace time are read the way the server reads them', () => {

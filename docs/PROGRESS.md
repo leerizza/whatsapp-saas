@@ -945,5 +945,49 @@ Open risks:
 - The wizard reads templates and groups from their first pages and offers "load more" only for groups.
 - A workspace with very many templates may not list the one a draft uses until more are loaded.
 
+### Sprint 3 closing: 23 December 2026 (macOS)
+Branch `feat/sprint-3-close`, from `main` after PR #38. This closes the Sprint 3 exit evidence. The review for the owner is `docs/plans/SPRINT_3_REVIEW.md`. Everything ran in MOCK with synthetic data; nothing left the machine.
+
+What changed:
+- **D33 (PROPOSED): simulated review verdicts in MOCK.**
+  - A template whose name starts with `mock_approved_` is APPROVED at submission; one starting with `mock_rejected_` is REJECTED; any other name stays PENDING. An explicit scenario entry still wins.
+  - Only `MockAdapter` reads this (`app/integrations/whatsapp/mock.py`). No setting, contract or schema change.
+- **UAT-017 now goes through the real webhook processor** (`test_campaign_dispatch.py`).
+  - After a campaign completes, signed status webhooks arrive: READ before SENT, an old duplicate, then a late failure.
+  - Each event is stored once, at the provider's timestamp. The message stays READ, the counts follow, and the campaign stays COMPLETED.
+- **Campaign page polling (fix to 3.3).**
+  - The backoff counted every update of the campaign, including the wizard's saves, so the page arrived at its slowest interval (30 s).
+  - It now slows down with the time the page has been watching: 2 s for 30 s, 5 s to 2 minutes, 15 s to 10 minutes, then 30 s.
+  - The summary label "Selesai" became "Waktu selesai", so it no longer reads like the status.
+- **Results table at 360 px.** It has no controls, so its scroll area is now a focusable, named region (axe `scrollable-region-focusable`). This is an opt-in `scrollLabel` on the shared `Table`; other tables are unchanged.
+- **Browser test of the whole flow** (`e2e/foundation.spec.ts`, "run a campaign end to end in MOCK"):
+  - connect and validate an account; a contact with consent in a group;
+  - an approved template; the owner's limit;
+  - the wizard, preview with the rendered sample, confirm, send;
+  - monitoring shows "Selesai" and "Diterima penyedia", never the number. Layout and axe at 360, 768 and 1440 px.
+
+| Check | Command | Result |
+|---|---|---|
+| Integration, run alone | `make test-integration` | 209 passed (before the final docstring wrap) |
+| UAT-017 | `pytest tests/integration/test_campaign_dispatch.py -k 017` | PASS |
+| Mutation | Forward-only status rule disabled in `app/workers/inbound.py` | UAT-017 failed (DELIVERED instead of READ), then reverted |
+| Unit | `pytest tests/unit` (adds the review prefixes) | PASS |
+| Lint, types, contract | `make check` | PASS |
+| Component | `npm test` | 92 passed |
+| Browser | `npx playwright test` on the local MOCK stack | 8 passed |
+
+Local database repair, with the owner's approval ("ya, jalankan tiga perintah dari 0008"):
+- **Symptom:** the first browser run got a 500 on start: `permission denied for table outbox_jobs`.
+- **Cause:** the local database had applied an early draft of migration 0008 during slice 3.2. It lacked three objects the committed 0008 creates:
+  - the INSERT grant on `outbox_jobs.available_at`;
+  - `UPDATE (attempts)` on `outbox_jobs`;
+  - the `read_members` policy on `message_attempts`.
+- **Repair:** those three statements, taken verbatim from the migration file, were run once as `app_owner` in one transaction. The Alembic version stayed 0008, and no data was touched.
+- **Scope:** CI and fresh databases were never affected. Another machine (for example the Windows/WSL one) that ran 3.2 before PR #37 may need the same repair; a database created after PR #37 does not.
+
+UAT status: 008b, 009, 010b, 013, 014, 015, 016, 017, 023, 024 and 036 PASS in MOCK.
+
+Not run: any META_TEST or live send. The rate-missing pause and throughput are unchanged from slice 3.2.
+
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.
