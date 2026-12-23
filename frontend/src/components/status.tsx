@@ -122,6 +122,42 @@ export const STATUS = {
     },
     ARCHIVED: { text: 'Diarsipkan', tone: 'neutral', icon: Archive },
   } satisfies Record<NonNullable<Schemas['Template']['status']>, Entry>,
+  // Stored values stay the PRD's; the labels follow roadmap section 9 (approval is off).
+  campaign: {
+    DRAFT: { text: 'Draf', tone: 'neutral', icon: PencilLine },
+    VALIDATING: { text: 'Sedang divalidasi', tone: 'progress', icon: LoaderCircle },
+    READY: { text: 'Siap', tone: 'success', icon: CircleCheck, detail: 'Sudah dikonfirmasi.' },
+    SCHEDULED: { text: 'Terjadwal', tone: 'neutral', icon: Clock },
+    RUNNING: { text: 'Sedang diproses', tone: 'progress', icon: LoaderCircle },
+    PAUSED: { text: 'Dijeda', tone: 'warning', icon: CirclePause },
+    CANCELLED: { text: 'Dibatalkan', tone: 'neutral', icon: Ban },
+    FAILED: { text: 'Gagal', tone: 'danger', icon: CircleX },
+    COMPLETED: { text: 'Selesai', tone: 'success', icon: CircleCheck },
+    COMPLETED_WITH_ERRORS: {
+      text: 'Selesai sebagian',
+      tone: 'warning',
+      icon: TriangleAlert,
+      detail: 'Sebagian pesan gagal atau statusnya belum dapat dipastikan.',
+    },
+  } satisfies Record<Schemas['Campaign']['status'], Entry>,
+  // Acceptance by the provider is not delivery: "Diterima penyedia", never "Terkirim".
+  message: {
+    PENDING: { text: 'Menunggu', tone: 'neutral', icon: Clock },
+    QUEUED: { text: 'Sedang dikirim', tone: 'progress', icon: LoaderCircle },
+    ACCEPTED: { text: 'Diterima penyedia', tone: 'neutral', icon: CircleDashed },
+    SENT: { text: 'Terkirim', tone: 'success', icon: CircleCheck },
+    DELIVERED: { text: 'Sampai', tone: 'success', icon: CircleCheck },
+    READ: { text: 'Dibaca', tone: 'success', icon: CircleCheck },
+    FAILED: { text: 'Gagal', tone: 'danger', icon: CircleX },
+    SKIPPED: { text: 'Dilewati', tone: 'neutral', icon: Ban },
+    CANCELLED: { text: 'Dibatalkan', tone: 'neutral', icon: Ban },
+    UNKNOWN: {
+      text: 'Belum pasti',
+      tone: 'warning',
+      icon: TriangleAlert,
+      detail: 'Status belum dapat dipastikan. Jangan kirim ulang sebelum diperiksa.',
+    },
+  } satisfies Record<Schemas['Message']['status'], Entry>,
 } as const;
 
 export type StatusKind = keyof typeof STATUS;

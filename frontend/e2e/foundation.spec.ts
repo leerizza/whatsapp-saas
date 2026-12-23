@@ -277,3 +277,20 @@ test('import a synthetic CSV: map, preview, then commit', async ({ page }) => {
   // Importing records no consent.
   await expect(page.getByRole('cell', { name: 'Belum ada persetujuan' })).toHaveCount(2);
 });
+
+test('campaign list and a new draft without an approved template', async ({ page }) => {
+  await register(page, newEmail('gita'));
+  await createWorkspace(page, `Toko ${randomUUID().slice(0, 6)}`);
+  await page.getByRole('link', { name: 'Kampanye' }).click();
+  await expect(page.getByRole('heading', { name: 'Kampanye', exact: true })).toBeVisible();
+  await expect(page.getByText('Belum ada kampanye. Buat kampanye pertama Anda.')).toBeVisible();
+  await checkLayout(page);
+  // No connected account yet: the wizard says where to go instead of offering a dead form.
+  await page.getByRole('link', { name: 'Buat kampanye' }).click();
+  await expect(page.getByText('Belum ada akun WhatsApp yang terhubung.')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Langkah kampanye' })).toBeVisible();
+  await checkLayout(page);
+  await page.getByRole('link', { name: 'Pengaturan' }).click();
+  await expect(page.getByText(/belum dapat dikirim sampai pemilik/)).toBeVisible();
+  await checkLayout(page);
+});

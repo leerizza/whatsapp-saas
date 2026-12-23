@@ -279,7 +279,14 @@ test('the navigation lists only pages that exist, in two groups', async () => {
     within(nav)
       .getAllByRole('link')
       .map((link) => link.textContent),
-  ).toEqual(['Kontak', 'Template Pesan', 'Integrasi', 'Pengguna dan Hak Akses', 'Pengaturan']);
+  ).toEqual([
+    'Kontak',
+    'Template Pesan',
+    'Kampanye',
+    'Integrasi',
+    'Pengguna dan Hak Akses',
+    'Pengaturan',
+  ]);
   expect(within(nav).getByRole('link', { name: 'Pengaturan' })).toHaveAttribute(
     'aria-current',
     'page',
