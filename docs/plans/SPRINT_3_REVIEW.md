@@ -1,6 +1,6 @@
 # Sprint 3 review: campaign engine
 
-Status: **FOR OWNER APPROVAL** (roadmap: "human approval before next sprint"). Written 23 December 2026 on macOS.
+Status: **APPROVED**, 23 December 2026. The owner merged PR #39, which carried this review ("sudah merge"). Sprint 3 is closed.
 
 Everything below ran in MOCK with synthetic contacts. No META_TEST or live send was made in Sprint 3.
 

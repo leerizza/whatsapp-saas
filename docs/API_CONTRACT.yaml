@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: WhatsApp Campaign & Automation Platform API
-  version: 1.6.0
+  version: 1.7.0
   description: Draft PoC/MVP contract. Production disabled; commercial billing/onboarding deferred. Workspace header
     is context only, never authorization. Error responses are normalized. Async 202 is acceptance of job, not delivery.
     Idempotency key reuse with different payload yields 409. JSON objects marked generic are extension points requiring
@@ -6710,6 +6710,16 @@ components:
         failed: *id028
         skipped: *id028
         unknown: *id028
+        attempted:
+          description: Messages with at least one send attempt; the failure rate's denominator
+            (D37).
+          type: integer
+          minimum: 0
+        delivered_recipients:
+          description: Unique contacts with a delivered or read message; the reply rate's
+            denominator (D37).
+          type: integer
+          minimum: 0
         unique_replies: *id028
         delivery_rate:
           type:

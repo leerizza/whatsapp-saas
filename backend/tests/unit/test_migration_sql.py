@@ -1,11 +1,14 @@
 """Static checks on the generated SQL. They do not prove that isolation works."""
 
+import importlib.util
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+from app.core.consent import latest_first
 
 BACKEND = Path(__file__).parents[2]
 MESSAGING_TABLES = (
@@ -79,10 +82,10 @@ def test_every_table_has_forced_rls_and_a_policy(upgrade_sql: str) -> None:
 
 def test_functions_pin_search_path_and_exclude_public(upgrade_sql: str) -> None:
     functions = re.findall(r"CREATE FUNCTION app\.(\w+)\(.*?AS \$\$", upgrade_sql, re.S)
-    assert len(functions) == 12
+    assert len(functions) == 14
     assert upgrade_sql.count("SET search_path = ''") == len(functions)
-    # Five bootstrap functions in total (D2, D11).
-    assert upgrade_sql.count("SECURITY DEFINER") == 5
+    # Seven bootstrap functions in total (D2, D11, D40).
+    assert upgrade_sql.count("SECURITY DEFINER") == 7
     for name in set(functions) - TRIGGER_FUNCTIONS:
         assert re.search(rf"REVOKE ALL ON FUNCTION app\.{name}\(.*?\) FROM PUBLIC", upgrade_sql)
 
@@ -102,3 +105,25 @@ def test_no_unsafe_statements(upgrade_sql: str) -> None:
     assert "%" not in upgrade_sql
     assert not re.search(r"\b(anon|authenticated|service_role)\b", upgrade_sql)
     assert not re.search(r"\bauth\.", upgrade_sql)
+
+
+def test_metrics_read_consent_in_the_reducer_order() -> None:
+    """0009 freezes the consent order; it must still be the one the API and worker use."""
+    spec = importlib.util.spec_from_file_location(
+        "metrics_migration", BACKEND / "alembic" / "versions" / "0009_metrics.py"
+    )
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    assert migration.CONSENT_ORDER == latest_first("k")
+
+
+def test_metrics_policies_are_bound_to_the_current_workspace(upgrade_sql: str) -> None:
+    """D40: app_bootstrap's read access for the metric functions never spans workspaces."""
+    policies = re.findall(
+        r"CREATE POLICY bootstrap_metrics ON app\.(\w+) FOR SELECT TO app_bootstrap"
+        r" USING \(([^;]*)\)",
+        upgrade_sql,
+    )
+    assert len(policies) == 9
+    assert {condition for _, condition in policies} == {"tenant_id = app.current_tenant_id()"}

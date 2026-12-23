@@ -989,5 +989,48 @@ UAT status: 008b, 009, 010b, 013, 014, 015, 016, 017, 023, 024 and 036 PASS in M
 
 Not run: any META_TEST or live send. The rate-missing pause and throughput are unchanged from slice 3.2.
 
+### Sprint 4 slice 4.1: analytics: 23 December 2026 (macOS)
+Branch `feat/sprint-4-analytics`, from `main` after PR #39. The Sprint 4 plan (`docs/plans/SPRINT_4_PLAN.md`) is APPROVED with D34 to D39. This slice builds plan section 4.1. How viewers read aggregates is **D40 (PROPOSED, for the owner to confirm in the PR)**. Everything ran in MOCK with synthetic data; nothing left the machine.
+
+What changed:
+- **Contract v1.7.0, additive:** `Metrics.attempted` and `Metrics.delivered_recipients`, the failure and reply rates' denominators (D37).
+- **Migration `0009_metrics`:** two SECURITY DEFINER functions owned by `app_bootstrap` (D40).
+  - `app.workspace_metrics(period_start, period_end, campaign_id)` counts unique campaign messages by status, attempts, delivered recipients, replies within 24 hours of delivery, net reservation and actual charges, plus contacts, eligible contacts and active campaigns.
+  - `app.workspace_usage(at)` returns the month's limit.
+  - Both answer only for the current workspace and only to its members; a non-member gets no row.
+  - `app_bootstrap` gets SELECT on nine tables through policies bound to the current workspace.
+  - The consent order is frozen in the migration, and a unit test keeps it equal to `latest_first`.
+- **API:**
+  - `GET /analytics/overview`, `/analytics/campaigns` (one campaign, or all) and `/analytics/usage`, for every role including viewers.
+  - Rates come from pure functions in `app/core/metrics.py`: a zero denominator gives null, and failures are counted among attempted messages only.
+  - The period defaults to the workspace's month. A backward, naive or over-a-year period is refused with `PERIOD_INVALID`.
+- **Pages:**
+  - **Ringkasan (`/overview`):** contacts, eligible contacts and active campaigns; messages by status; four rates, each with its denominator in words ("2 dari 3 diterima penyedia"); estimate versus actual cost with the fixed budget sentence; this month's limit.
+  - **Analitik (`/analytics`):** the same view per campaign. Owner, admin and operator pick a campaign; a viewer sees all campaigns together and never requests the campaign list.
+  - **Both pages:** a period selector covering the workspace's last 12 months. An empty period says so and never shows 0%.
+  - **Navigation:** Ringkasan and Analitik are in the Workspace group (UI roadmap section 5).
+  - **Campaign monitoring:** links to its analytics.
+
+| Check | Command | Result |
+|---|---|---|
+| Integration, run alone | `make test-integration` | 215 passed. New `test_analytics.py`: UAT-026 with nothing sent (null rates) and mixed outcomes (accepted, refused, timeout, read, a duplicate delivery event, a reply in time and one 25 hours late); period default and `PERIOD_INVALID`; every role reads aggregates while a viewer gets 403 on campaign results (UAT-018 aggregate part); a stranger gets 404; a foreign campaign ID counts nothing; the functions return no row to a non-member called directly. The downgrade-to-base round trip in `test_isolation.py` covers 0009 |
+| Mutation | The functions' member check removed; the reply window widened to 48 hours | Each made a test fail (the direct non-member test; the mixed outcomes test), then reverted |
+| Unit | `pytest tests/unit` | PASS. New `test_metrics.py` (denominators, null rates, periods). The migration tests count 14 functions, 7 definer functions and the bound policies |
+| Lint, types, contract | `make check` | PASS |
+| Component | `npm test` | 98 passed. New `features/analytics/analytics.test.tsx`: 6 tests, axe on Ringkasan and Analitik |
+| Browser | `npx playwright test` on the local MOCK stack | 8 passed. The campaign flow now ends on Analitik ("0% · 0 dari 1 diterima penyedia", because MOCK reports acceptance only) and Ringkasan, at 360, 768 and 1440 px in light and dark, with axe |
+
+The local database was upgraded to 0009 with `alembic upgrade head`, the command `make up` runs.
+
+UAT status:
+- UAT-026 PASS in MOCK.
+- UAT-018 PARTIAL: the aggregate part passes; exports are slice 4.4.
+
+Not run: any META_TEST or live send. Actual charges stay null because no provider reports them yet.
+
+Open risks:
+- **Speed:** the metrics function scans a period's campaign messages. It is not measured on 10 000 messages; an index or a summary table follows if it is slow.
+- **Month boundaries:** months follow the workspace time zone. A message created at the boundary counts in the month of its creation, not of its delivery.
+
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

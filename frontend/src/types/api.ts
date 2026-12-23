@@ -1755,6 +1755,10 @@ export interface components {
             failed: number;
             skipped?: number;
             unknown: number;
+            /** @description Messages with at least one send attempt; the failure rate's denominator (D37). */
+            attempted?: number;
+            /** @description Unique contacts with a delivered or read message; the reply rate's denominator (D37). */
+            delivered_recipients?: number;
             unique_replies?: number;
             delivery_rate?: number | null;
             read_rate?: number | null;

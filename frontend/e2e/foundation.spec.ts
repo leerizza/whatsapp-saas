@@ -373,4 +373,15 @@ test('run a campaign end to end in MOCK', async ({ page }) => {
   await expect(results.getByText('Diterima penyedia')).toBeVisible();
   await expect(results.getByText(phone)).toHaveCount(0);
   await checkLayout(page);
+
+  // Analytics of that campaign: MOCK reports acceptance only, so nothing counts as delivered.
+  await page.getByRole('link', { name: 'Lihat analitik kampanye ini' }).click();
+  await expect(page.getByRole('heading', { name: 'Analitik', exact: true })).toBeVisible();
+  await expect(page.getByText('0% · 0 dari 1 diterima penyedia')).toBeVisible();
+  await expect(page.getByText('Belum dilaporkan penyedia')).toBeVisible();
+  await checkLayout(page);
+  await page.getByRole('link', { name: 'Ringkasan' }).click();
+  await expect(page.getByRole('heading', { name: 'Ringkasan', exact: true })).toBeVisible();
+  await expect(page.getByText('Kontak aktif')).toBeVisible();
+  await checkLayout(page);
 });

@@ -91,9 +91,14 @@ function Monitor({ workspaceId, campaignId }: { workspaceId: string; campaignId:
       <PageHeader
         title={current.name}
         description={
-          <Link className="text-accent underline" to="/campaigns">
-            Kembali ke daftar kampanye
-          </Link>
+          <span className="flex flex-wrap gap-x-4">
+            <Link className="text-accent underline" to="/campaigns">
+              Kembali ke daftar kampanye
+            </Link>
+            <Link className="text-accent underline" to={`/analytics?campaign=${current.id}`}>
+              Lihat analitik kampanye ini
+            </Link>
+          </span>
         }
         actions={<Controls workspaceId={workspaceId} campaign={current} />}
       />
