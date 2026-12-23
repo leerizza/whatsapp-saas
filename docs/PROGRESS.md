@@ -793,5 +793,22 @@ The owner's local `.env` had a space after a comma in `META_TEST_RECIPIENT_ALLOW
 
 UAT: UAT-003 and UAT-005 are now also covered through the page. Unresolved: header names come from the file and could be personal in a careless file; they are shown only to Owner and Admin (D26).
 
+### 2b.5 Pengguna dan Hak Akses split: 23 December 2026 (macOS)
+Branch `feat/2b5-users-access`, frontend only: no API, contract or schema change.
+
+What changed:
+- New page `/settings/members`, "Pengguna dan Hak Akses", in the Administrasi menu before Pengaturan. It holds the member list and invitations, moved from `/settings`, plus a table of what each role may do today. The owner-only rule is unchanged: other roles see a notice and the role table, and the page makes no `/members` request for them.
+- `/settings` keeps only the workspace profile. A non-owner's notice there links to the new page.
+- Navigation: a link whose path has a child link in the menu matches exactly, so Pengaturan is not marked current on `/settings/members`.
+- Member and invitation rows wrap only long words (`overflow-wrap:anywhere`) instead of `break-all`, which split "Pengamat" at 360 px.
+
+| Check | Command | Result |
+|---|---|---|
+| Lint, types, contract | `make check` | PASS |
+| Frontend | `npm test` | 77 passed. The invite and revoke tests now open `/settings/members`; their assertions are unchanged. New: the page and role table, a non-owner sees no members, the navigation order and current page |
+| Browser, MOCK | `make e2e` | 6 passed. The invite, accept and revoke flow goes through the new page, and axe and overflow run there in both themes at 360, 768 and 1440 px. The first run found `scrollable-region-focusable` at 360 px (the role table scrolled); fixed by letting the text wrap |
+
+Screenshots at 1440 and 360 px were reviewed locally and not committed.
+
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

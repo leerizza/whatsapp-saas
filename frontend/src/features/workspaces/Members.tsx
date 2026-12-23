@@ -51,7 +51,7 @@ export function Members({ workspaceId }: { workspaceId: string }) {
           .flatMap((page) => page.items)
           .map((member) => (
             <li key={member.user_id} className="flex flex-wrap items-center gap-2 py-2">
-              <span className="min-w-0 flex-1 break-all">
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 {member.email}
                 {member.status === 'REVOKED' && ' (akses dicabut)'}
               </span>

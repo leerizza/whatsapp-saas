@@ -431,7 +431,7 @@ feature behind it exists. Everything else is named here with the sprint that bri
 | Workspace | Otomatisasi | `/automation` | Belum ada (P2) | Sprint 5 |
 | Workspace | Analitik | `/analytics` | Belum ada (P1) | Sprint 4 |
 | Administrasi | Integrasi | `/integrations` | Ada | now |
-| Administrasi | Pengguna dan Hak Akses | `/settings/members` | Ada, inside `/settings` | 2b splits it out |
+| Administrasi | Pengguna dan Hak Akses | `/settings/members` | Ada (2b.5) | now |
 | Administrasi | Penagihan | — | **Not authorized** | Phase 2 only, after the policy, legal and billing review. It is not added as a disabled item either |
 | Administrasi | Pengaturan | `/settings` | Ada | now |
 
@@ -544,8 +544,8 @@ Phase 2b is UI only: no API, schema or behaviour change, which is what `ROADMAP.
 | **2b.2 Primitives** (done, PR #27) | Button with variants, sizes and an icon slot; field with label, hint and its own error slot; select; textarea; status badge replacing the three per-feature maps; empty, loading and error states | **P0** | Component tests with axe for each; the three status maps gone |
 | **2b.3 Shell** (done, PR #28) | Sidebar in the brief's two groups, header with the workspace switcher, page title and action region, MOCK banner kept | **P0** | Playwright at 360 px and desktop in both themes; keyboard path from skip link to first action |
 | **2b.4 Restyle** (contacts and templates done in PR #29; the rest in review) | Auth, workspaces, contacts, templates, integrations, settings on the new primitives, including the data table with filters | **P0** | Before and after screenshots per page; no behavioural change, so no API test changes |
-| **2b.5 Split** | "Pengguna dan Hak Akses" separated from `/settings` | P1 | Role tests unchanged |
-| **2b.6 Import page** (22 Dec; built 23 Dec, in review, D26) | `/contacts/import`: file, worksheet, mapping, preview, confirm and result, with row errors | **P0** | Browser test of the whole flow in MOCK. The API gained the worksheets and their columns (D26, contract v1.4.0, migration 0006), because the page could not offer a mapping without them |
+| **2b.5 Split** (built 23 Dec, in review) | "Pengguna dan Hak Akses" separated from `/settings`, with a table of what each role may do | P1 | Role tests unchanged |
+| **2b.6 Import page** (22 Dec; done, PR #34, D26) | `/contacts/import`: file, worksheet, mapping, preview, confirm and result, with row errors | **P0** | Browser test of the whole flow in MOCK. The API gained the worksheets and their columns (D26, contract v1.4.0, migration 0006), because the page could not offer a mapping without them |
 | 3 | Campaign engine, then the preview of section 5, then the approval of section 6 | P0 then P1 | Existing Sprint 3 UAT list |
 | 4 | Inbox, analytics, reports, and the navigation entries they unlock | P1 | Sprint 4 UAT list |
 | 5 | Automation, reconciliation, retention sweeper, audit reader | P2 | Sprint 5 UAT list |
