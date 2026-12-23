@@ -4,6 +4,7 @@ import {
   CircleUser,
   FileText,
   LogOut,
+  Megaphone,
   Menu as MenuIcon,
   Moon,
   Plug,
@@ -40,7 +41,7 @@ import { Brand } from '../components/brand';
 import { applyTheme, currentTheme } from '../lib/theme';
 
 /**
- * Only pages that exist are listed (roadmap section 4). Ringkasan, Kotak Masuk, Kampanye,
+ * Only pages that exist are listed (roadmap section 4). Ringkasan, Kotak Masuk,
  * Otomatisasi and Analitik join when their sprint delivers them;
  * Penagihan stays out until Phase 2. Hiding a link is convenience: the API checks access.
  */
@@ -50,6 +51,7 @@ const GROUPS: { label: string; links: [to: string, text: string, icon: LucideIco
     links: [
       ['/contacts', 'Kontak', Users],
       ['/templates', 'Template Pesan', FileText],
+      ['/campaigns', 'Kampanye', Megaphone],
     ],
   },
   {

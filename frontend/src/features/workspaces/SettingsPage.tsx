@@ -6,6 +6,7 @@ import { inWorkspace, ROLE_NAMES, selectedWorkspace, workspaceQuery } from './qu
 import { WorkspaceForm } from './WorkspaceForm';
 import { Loading } from '../../components/states';
 import { PageHeader } from '../../components/page';
+import { UsageLimits } from '../campaigns/UsageLimits';
 
 const ChooseLink = () => (
   <Link className="text-accent underline" to="/workspaces">
@@ -53,16 +54,21 @@ function Settings({ id }: { id: string }) {
   const { name, category, timezone, role } = workspace.data;
   if (role !== 'OWNER') {
     return (
-      <Card title={name}>
-        <p>
-          Peran Anda: {ROLE_NAMES[role]}. Hanya pemilik yang dapat mengubah profil workspace.
-          Pengguna dikelola di{' '}
-          <Link className="text-accent underline" to="/settings/members">
-            Pengguna dan Hak Akses
-          </Link>
-          .
-        </p>
-      </Card>
+      <>
+        <Card title={name}>
+          <p>
+            Peran Anda: {ROLE_NAMES[role]}. Hanya pemilik yang dapat mengubah profil workspace.
+            Pengguna dikelola di{' '}
+            <Link className="text-accent underline" to="/settings/members">
+              Pengguna dan Hak Akses
+            </Link>
+            .
+          </p>
+        </Card>
+        {(role === 'ADMIN' || role === 'OPERATOR') && (
+          <UsageLimits workspaceId={id} owner={false} />
+        )}
+      </>
     );
   }
   return (
@@ -78,6 +84,7 @@ function Settings({ id }: { id: string }) {
           onSubmit={update.mutate}
         />
       </Card>
+      <UsageLimits workspaceId={id} owner />
     </>
   );
 }

@@ -891,5 +891,59 @@ Open risks:
 - Dispatch for one campaign takes turns on the campaign row; throughput is bounded by that, not measured.
 - A campaign whose month rolls over pauses with `BUDGET_LIMIT_MISSING` until the owner sets the new month's limit.
 
+### Sprint 3 slice 3.3: campaign pages: 23 December 2026 (macOS)
+Branch `feat/sprint-3-pages`, from `main` after PR #37. This builds plan section 3.3 against contract v1.6.0, with no contract, schema or backend change. D32 is recorded as APPROVED: the owner merged PR #37 and asked for this slice. Everything ran in MOCK with synthetic data; nothing left the machine.
+
+What changed (`frontend/src`):
+- **Navigation:** Kampanye joins the Workspace group (`layouts/AppLayout.tsx`). Routes in `app/App.tsx`: `/campaigns`, `/campaigns/new`, `/campaigns/:id` and `/campaigns/:id/edit/:step`.
+- **`features/campaigns/queries.ts`:** queries, server actions and helpers.
+  - Each action sends the campaign's revision and its own `Idempotency-Key`.
+  - Helpers: purposes and their template category (D29), exclusion and pause reasons in Indonesian, money from minor units, placeholders, and a workspace-local time converted to UTC.
+  - Polling backs off from 2 to 30 seconds.
+- **`CampaignsPage.tsx`:** the list, filtered by status on the server.
+  - Drafts open the wizard; other campaigns open monitoring.
+  - Viewers get a role notice and no campaign request.
+- **`CampaignWizard.tsx`:** one URL per step, saving the server draft on each step.
+  1. **Informasi:** name, purpose and connected account. Only templates that are APPROVED, of that account, and in the purpose's category are offered.
+  2. **Penerima:** groups.
+  3. **Template dan variabel:** a source for each placeholder (contact field, custom attribute, or fixed text).
+  4. **Pratinjau dan validasi:**
+     - shows the counts, the exclusion reasons, the estimate with the fixed budget sentence and a simulation-rate badge, and the server's rendered sample (D30);
+     - confirming is for owner and admin only. It is enabled only while the preview's revision and hash are the ones the server still holds, there are eligible recipients and the estimate is known. Its label names the count and the estimate.
+  5. **Jadwal dan kirim:** start now (after a dialog with the fixed sentence), schedule in the workspace time zone, or reopen as a draft.
+  - No launch is shown as succeeding before the server answers.
+- **`CampaignPage.tsx`:** monitoring.
+  - Status with the pause reason, facts, and counts by message status.
+  - "Diterima penyedia" is explained as not yet delivered.
+  - Pause, resume, and cancel (with the fixed cancel sentence).
+  - The results table names the contact, never the number. UNKNOWN rows carry the fixed sentence.
+  - Polls while running or scheduled.
+- **`UsageLimits.tsx` in Pengaturan:**
+  - The owner sets the monthly limit in Rupiah, the frequency cap and quiet hours (D27, D28).
+  - Admin and operator read them.
+  - An unset limit says campaigns cannot be sent.
+- **`components/status.tsx`:** campaign and message labels (roadmap section 9).
+- **`lib/api.ts`:** Indonesian messages for the campaign error codes.
+
+| Check | Command | Result |
+|---|---|---|
+| Types | `npx tsc -b` | PASS |
+| Lint, format, contract | `make check` | PASS |
+| Component | `npm test` | 91 passed. New `features/campaigns/campaigns.test.tsx`: 12 tests, with axe on the list, the first step, the preview and monitoring |
+| Mutation | Confirm enabled regardless of the stored preview hash | The new hash-only stale test failed, then reverted |
+| Browser | `npx playwright test` on the local MOCK stack | 7 passed. New: the campaign list, the wizard without an account, and the limits card, at 360, 768 and 1440 px in light and dark, with axe |
+
+UAT status (MOCK, synthetic data):
+- UAT-023 PASS in the page as well: a preview the server no longer holds cannot be confirmed.
+- The wording UAT checks for cancel, unknown status and the budget estimate pass in component tests.
+
+Not run:
+- A full browser launch through the wizard. The MOCK template review answers PENDING, so no template becomes APPROVED in the local stack. The steps after Informasi are covered by component tests against the contract's shapes.
+- No META_TEST or live send.
+
+Open risks:
+- The wizard reads templates and groups from their first pages and offers "load more" only for groups.
+- A workspace with very many templates may not list the one a draft uses until more are loaded.
+
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

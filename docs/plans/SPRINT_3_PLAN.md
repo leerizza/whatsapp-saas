@@ -57,6 +57,8 @@ Each slice is its own branch, PR and owner review. The order follows the depende
 - The MOCK adapter gains scripted outcomes (429 then accept, timeout, reject) driven by a fake clock in tests; nothing leaves the machine (UAT-008b, 700 recipients).
 
 ### 3.3 Campaign pages (frontend)
+Slices 3.1 (PR #36) and 3.2 (PR #37) are merged. 3.3 is built on `feat/sprint-3-pages`; see PROGRESS.
+
 - Navigation: Kampanye appears (roadmap section 4).
 - `/campaigns`: list with status filter.
 - Wizard, one URL per step, saving the server draft on each step: Informasi, Penerima, Template dan variabel, Pratinjau dan validasi, Jadwal dan kirim. The preview uses `render`; the confirm button is enabled only for a fresh preview with an approved template and at least one eligible recipient, and names the recipient count and the estimate. Status labels follow roadmap section 9 (READY "Siap", RUNNING "Sedang diproses", COMPLETED_WITH_ERRORS "Selesai sebagian").
