@@ -118,7 +118,15 @@ export const usageQuery = (workspaceId: string) =>
 /** Amounts are stored in minor units (D28); IDR and USD both have two decimals. */
 export function formatMoney(minor: number | null | undefined, currency = 'IDR') {
   if (minor === null || minor === undefined) return 'Belum dapat diperkirakan';
-  return new Intl.NumberFormat('id-ID', { style: 'currency', currency }).format(minor / 100);
+  // Decimals are set here, not left to the ICU version: whole Rupiah show none, cents show two.
+  const value = minor / 100;
+  const digits = Number.isInteger(value) ? 0 : 2;
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(value);
 }
 
 /** The {{n}} or {{name}} placeholders of a body, once each, in the provider's order. */

@@ -243,7 +243,7 @@ test('the preview names the reasons and the confirm states count and estimate', 
     await screen.findByText('Halo Siti Sintetis.', { selector: 'p.whitespace-pre-wrap' }),
   ).toBeVisible();
   const button = await screen.findByRole('button', { name: /Konfirmasi untuk 2 penerima/ });
-  expect(button).toHaveAccessibleName(/Rp\s?600,00/);
+  expect(button).toHaveAccessibleName(/Rp\s?600\)/);
   await expectAccessible(container);
   await userEvent.click(button);
   expect(await screen.findByRole('button', { name: 'Kirim sekarang' })).toBeVisible();
@@ -405,7 +405,7 @@ test('the owner sets the monthly limit in Rupiah', async () => {
   expect(await screen.findByText(/belum dapat dikirim sampai pemilik/)).toBeVisible();
   await userEvent.type(screen.getByLabelText('Batas bulanan (Rupiah)'), '500000');
   await userEvent.click(screen.getByRole('button', { name: 'Simpan batas' }));
-  expect(await screen.findByText(/dipesan dari Rp\s?500\.000,00/)).toBeVisible();
+  expect(await screen.findByText(/dipesan dari Rp\s?500\.000\./)).toBeVisible();
   expect(await sent('PUT', '/api/v1/usage/limits')[0]?.json()).toEqual({
     limit_minor: 50_000_000,
     currency: 'IDR',
