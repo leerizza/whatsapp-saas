@@ -503,7 +503,7 @@ export interface paths {
         put?: never;
         /**
          * Preview import
-         * @description Tenant-scoped operation; authorization and validation required.
+         * @description Tenant-scoped operation; authorization and validation required. Once the worksheets are known, a mapping that names a column or worksheet the file does not have is refused with 422 UNKNOWN_COLUMN or WORKSHEET_NOT_FOUND.
          */
         post: operations["preview_import"];
         delete?: never;
@@ -1456,6 +1456,11 @@ export interface components {
             created_at?: string;
             /** Format: date-time */
             committed_at?: string | null;
+            /** @description The header row of each worksheet, read by the worker after the upload. Null until it has been read. A CSV has one entry whose name is null. Only header names are returned, never cell values. */
+            worksheets?: {
+                name: string | null;
+                columns: string[];
+            }[] | null;
         };
         CommitPreview: {
             preview_version: string;

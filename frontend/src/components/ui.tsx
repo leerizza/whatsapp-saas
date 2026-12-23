@@ -23,6 +23,9 @@ const button = cva(
 );
 
 /** An icon-only button needs `aria-label`; the icon itself is hidden from screen readers. */
+/** The button look, for a link that acts as the main step of a page. */
+export const buttonClass = button;
+
 export function Button({
   variant,
   size,

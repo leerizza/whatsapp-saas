@@ -10,6 +10,7 @@ import zipfile
 import pytest
 from openpyxl import Workbook
 
+from app.core.errors import ApiError
 from app.core.phone import AMBIGUOUS, INVALID, MISSING, UnreadablePhone, to_e164
 from app.core.spreadsheet import (
     MAX_ROWS,
@@ -18,13 +19,15 @@ from app.core.spreadsheet import (
     TOO_LARGE_UNPACKED,
     TOO_MANY_ROWS,
     UNREADABLE,
+    Sheet,
     UnreadableFile,
+    inspect,
     is_xlsx,
     read,
     worksheets,
 )
 from app.schemas.imports import ImportMapping
-from app.services.imports import preview_version, stored_mapping
+from app.services.imports import check_columns, preview_version, stored_mapping
 from app.workers.imports import DUPLICATE, NAME_MISSING, prepare
 
 MAPPING = {"full_name": "Nama", "phone_number": "Telepon"}
@@ -199,3 +202,67 @@ def test_a_mapping_must_name_the_fields_a_contact_needs() -> None:
 def test_duplicate_is_the_code_the_worker_reports_for_a_repeat() -> None:
     # The constant exists so a report can name the reason; it is not a row error.
     assert DUPLICATE == "DUPLICATE_IN_FILE"
+
+
+# Inspection: header names only (migration 0006) ---------------------------------------
+
+
+def test_inspection_reads_only_the_header_of_a_csv() -> None:
+    content = csv_bytes("Nama;Telepon;;Label", "Siti Sintetis;+628120000001;;vip")
+    assert inspect(content) == [Sheet(None, ["Nama", "Telepon", "Label"])]
+
+
+def test_inspection_reads_the_header_of_every_worksheet() -> None:
+    book = Workbook()
+    first = book.active
+    assert first is not None
+    first.title = "Pelanggan"
+    first.append(["Nama", "No HP"])
+    first.append(["Siti Sintetis", 628120000001])
+    book.create_sheet("Kosong")
+    other = book.create_sheet("Cabang")
+    other.append(["Nama Lengkap", "Telepon", "Email"])
+    buffer = io.BytesIO()
+    book.save(buffer)
+    assert inspect(buffer.getvalue()) == [
+        Sheet("Pelanggan", ["Nama", "No HP"]),
+        Sheet("Kosong", []),
+        Sheet("Cabang", ["Nama Lengkap", "Telepon", "Email"]),
+    ]
+
+
+def test_inspection_never_returns_a_cell_value() -> None:
+    content = xlsx_bytes([["Nama", "Telepon"], ["Siti Sintetis", 628120000001]])
+    assert "Siti" not in repr(inspect(content))
+
+
+@pytest.mark.parametrize("content", [b"", b",,\nSiti,0812", xlsx_bytes([])])
+def test_a_file_without_any_header_fails_inspection(content: bytes) -> None:
+    with pytest.raises(UnreadableFile) as error:
+        inspect(content)
+    assert error.value.code == NO_HEADER
+
+
+SHEETS = [
+    {"name": "Pelanggan", "columns": ["Nama", "Telepon"]},
+    {"name": "Cabang", "columns": ["Nama Lengkap", "HP"]},
+]
+
+
+def mapping(worksheet: str | None = None, **columns: str) -> ImportMapping:
+    return ImportMapping.model_validate(
+        {"worksheet": worksheet, "mapping": columns or MAPPING, "default_region": "ID"}
+    )
+
+
+def test_a_mapping_must_name_columns_the_worksheet_has() -> None:
+    check_columns(SHEETS, mapping())  # the first worksheet, like the reader
+    check_columns(SHEETS, mapping("Cabang", full_name="Nama Lengkap", phone_number="HP"))
+    check_columns(None, mapping(full_name="Apa saja", phone_number="Apa saja"))
+    with pytest.raises(ApiError) as error:
+        check_columns(SHEETS, mapping("Cabang"))
+    assert (error.value.status, error.value.code) == (422, "UNKNOWN_COLUMN")
+    assert "full_name" in error.value.message and "phone_number" in error.value.message
+    with pytest.raises(ApiError) as error:
+        check_columns(SHEETS, mapping("Tidak Ada"))
+    assert error.value.code == "WORKSHEET_NOT_FOUND"

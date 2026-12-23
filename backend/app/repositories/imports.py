@@ -23,7 +23,7 @@ UNIQUE_VIOLATION = "23505"
 
 _JOB = (
     "id, object_key, file_sha256, mapping, worksheet, state, preview_version, counts,"
-    " created_by, committed_at, created_at"
+    " created_by, committed_at, created_at, sheets"
 )
 
 

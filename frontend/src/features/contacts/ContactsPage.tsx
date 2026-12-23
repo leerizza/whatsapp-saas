@@ -25,9 +25,9 @@ import {
 } from '../../components/table';
 import { Empty, ErrorState, Loading } from '../../components/states';
 import { StatusBadge, statusText } from '../../components/status';
-import { Button, Field, Section, Select, Status } from '../../components/ui';
+import { Button, Field, Section, Select, Status, buttonClass } from '../../components/ui';
 import { Menu, MenuContent, MenuItem, MoreActions } from '../../components/menu';
-import { Archive, Pencil, Trash2 } from 'lucide-react';
+import { Archive, FileUp, Pencil, Trash2 } from 'lucide-react';
 import { api, messageOf, unwrap, workspaceHeader } from '../../lib/api';
 import { text, useSubmit } from '../auth/useSubmit';
 import { ROLE_NAMES, selectedWorkspace, workspaceQuery } from '../workspaces/queries';
@@ -118,7 +118,20 @@ function ContactList({
   }
 
   return (
-    <Section title="Daftar kontak" actions={manager && <ContactForm workspaceId={workspaceId} />}>
+    <Section
+      title="Daftar kontak"
+      actions={
+        manager && (
+          <>
+            <Link className={buttonClass({ variant: 'secondary' })} to="/contacts/import">
+              <FileUp aria-hidden className="size-4 shrink-0" />
+              Impor kontak
+            </Link>
+            <ContactForm workspaceId={workspaceId} />
+          </>
+        )
+      }
+    >
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-48 flex-1">
           <Field

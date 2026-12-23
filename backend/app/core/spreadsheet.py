@@ -67,6 +67,41 @@ def worksheets(content: bytes) -> list[str]:
         return list(book.sheetnames)
 
 
+MAX_SHEETS = 50
+
+
+@dataclass(frozen=True)
+class Sheet:
+    """A worksheet and its header row. `name` is None for a CSV, which has no worksheets."""
+
+    name: str | None
+    columns: list[str]
+
+
+def inspect(content: bytes) -> list[Sheet]:
+    """The header row of each worksheet, read the way `read` reads it, and nothing else.
+
+    A worksheet whose first row is empty has no columns. A file where no worksheet has a
+    header cannot be imported and raises FILE_HAS_NO_HEADER.
+    """
+    if is_xlsx(content):
+        sheets: list[Sheet] = []
+        with _workbook(content) as book:
+            for name in list(book.sheetnames)[:MAX_SHEETS]:
+                first = next(iter(book[name].iter_rows(values_only=True, max_row=1)), ())
+                sheets.append(Sheet(name, _header([_cell(value) for value in first])))
+    else:
+        sheets = [Sheet(None, _header(next(_csv_rows(content), [])))]
+    if not any(sheet.columns for sheet in sheets):
+        raise UnreadableFile(NO_HEADER)
+    return sheets
+
+
+def _header(values: list[str]) -> list[str]:
+    """The names `_collect` would key the rows by. An empty name is not a choosable column."""
+    return [name for name in (value.strip() for value in values[:MAX_COLUMNS]) if name]
+
+
 def read(content: bytes, worksheet: str | None = None) -> tuple[list[str], list[Row]]:
     """Returns the header and the data rows. Empty rows are skipped, not numbered away."""
     if is_xlsx(content):
@@ -121,6 +156,10 @@ def _read_xlsx(content: bytes, worksheet: str | None) -> tuple[list[str], list[R
 
 
 def _read_csv(content: bytes) -> tuple[list[str], list[Row]]:
+    return _collect(_csv_rows(content))
+
+
+def _csv_rows(content: bytes) -> Iterator[list[str]]:
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -131,7 +170,7 @@ def _read_csv(content: bytes) -> tuple[list[str], list[Row]]:
     except csv.Error:
         delimiter = ","
     reader = csv.reader(io.StringIO(text), delimiter=delimiter)
-    return _collect([value.strip() for value in row] for row in reader)
+    return ([value.strip() for value in row] for row in reader)
 
 
 def _collect(rows: Iterator[list[str]]) -> tuple[list[str], list[Row]]:

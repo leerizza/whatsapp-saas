@@ -1,5 +1,6 @@
 /** UAT-001, 029 and 032 in a real browser, the Integrations page with the MOCK worker (D15),
- * plus the layout checks from UI_UX_GUIDELINES. */
+ * the contact import (UAT-003/005, synthetic rows only), plus the layout checks from
+ * UI_UX_GUIDELINES. */
 import { expect, test, type Page } from '@playwright/test';
 import axe from 'axe-core';
 import { randomUUID } from 'node:crypto';
@@ -225,4 +226,51 @@ test('manage a contact, its consent and a template in MOCK', async ({ page }) =>
   await page.getByRole('button', { name: 'Kirim', exact: true }).click();
   await expect(page.getByText('Ditinjau penyedia')).toBeVisible({ timeout: 20_000 });
   await checkLayout(page);
+});
+
+test('import a synthetic CSV: map, preview, then commit', async ({ page }) => {
+  await register(page, newEmail('fajar'));
+  await createWorkspace(page, `Toko ${randomUUID().slice(0, 6)}`);
+  await page.getByRole('link', { name: 'Kontak' }).click();
+  await page.getByRole('link', { name: 'Impor kontak' }).click();
+  await expect(page.getByRole('heading', { name: 'Impor kontak' })).toBeVisible();
+  await expect(page.getByText(/Impor tidak mencatat persetujuan/)).toBeVisible();
+
+  // Synthetic rows only: two valid, one without a name, one that is not a number.
+  const tail = () => String(Math.floor(Math.random() * 1e7)).padStart(7, '0');
+  const csv = [
+    'Nama Pelanggan;No HP;Kategori',
+    `Orang Sintetis Satu;0812${tail()};langganan`,
+    `Orang Sintetis Dua;+62813${tail()};`,
+    `;0814${tail()};`,
+    'Orang Sintetis Empat;bukan nomor;',
+  ].join('\n');
+  await page.getByLabel('Berkas kontak').setInputFiles({
+    name: 'kontak-sintetis.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(csv),
+  });
+  await page.getByRole('button', { name: 'Unggah' }).click();
+
+  // The MOCK worker reads the header row; the page guesses the mapping from it.
+  const name = page.getByLabel('Nama lengkap (wajib)');
+  await expect(name).toHaveValue('Nama Pelanggan', { timeout: 20_000 });
+  await expect(page.getByLabel('Nomor WhatsApp (wajib)')).toHaveValue('No HP');
+  await expect(page.getByLabel('Label')).toHaveValue('Kategori');
+  await expect(page.getByLabel('Kode negara bawaan')).toHaveValue('ID');
+  await checkLayout(page);
+
+  await page.getByRole('button', { name: 'Lihat pratinjau' }).click();
+  const problems = page.getByRole('table', { name: /tidak diimpor/ });
+  await expect(problems).toBeVisible({ timeout: 20_000 });
+  await expect(problems.getByText('Nama kosong.')).toBeVisible();
+  await expect(problems.getByText('Nomor tidak valid.')).toBeVisible();
+  await checkLayout(page);
+
+  await page.getByRole('button', { name: 'Impor 2 kontak' }).click();
+  await expect(page.getByText('Impor selesai.')).toBeVisible({ timeout: 20_000 });
+  await page.getByRole('link', { name: 'Lihat kontak' }).click();
+  await expect(page.getByRole('cell', { name: 'Orang Sintetis Satu', exact: true })).toBeVisible();
+  // Importing records no consent.
+  await expect(page.getByRole('cell', { name: 'Belum ada persetujuan' })).toHaveCount(2);
 });

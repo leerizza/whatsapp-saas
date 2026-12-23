@@ -68,7 +68,29 @@ def _job(row: Row, errors: list[RowError]) -> ImportJob:
         errors=errors,
         created_at=row["created_at"],
         committed_at=row["committed_at"],
+        worksheets=row["sheets"],
     )
+
+
+def check_columns(sheets: list[dict[str, Any]] | None, data: ImportMapping) -> None:
+    """Refuses a mapping that names a column or worksheet the file does not have. Before
+    the worker has read the header rows nothing is known, and the worker checks again."""
+    if sheets is None:
+        return
+    if data.worksheet is None:
+        sheet = sheets[0] if sheets else None
+    else:
+        sheet = next((s for s in sheets if s.get("name") == data.worksheet), None)
+        if sheet is None:
+            raise ApiError(422, "WORKSHEET_NOT_FOUND", "The file has no worksheet by that name.")
+    known = set(sheet.get("columns", [])) if sheet else set()
+    unknown = sorted(field for field, column in data.mapping.items() if column not in known)
+    if unknown:
+        raise ApiError(
+            422,
+            "UNKNOWN_COLUMN",
+            f"These fields name a column the file does not have: {', '.join(unknown)}.",
+        )
 
 
 def _unavailable() -> ApiError:
@@ -165,6 +187,8 @@ class ImportService:
                 row = imports.create_job(tenant_id, object_key, digest, principal.user_id)
             except DuplicateUpload as exc:
                 raise ApiError(409, "UPLOAD_EXISTS", "This upload is already recorded.") from exc
+            # The worker reads the header rows next, so the page can offer the columns.
+            imports.enqueue(tenant_id, "INSPECT_IMPORT", row["id"], f"inspect:{row['id']}")
             job = _job(row, [])
             # The name the browser sent is not stored; the size is operational, not personal.
             workspace.audit(
@@ -218,6 +242,7 @@ class ImportService:
                 raise ApiError(
                     409, "IMPORT_COMMITTED", "This import is already committed and cannot change."
                 )
+            check_columns(current["sheets"], data)
             row = imports.start_preview(job_id, stored_mapping(data), data.worksheet)
             if row is None:
                 raise ApiError(409, "IMPORT_BUSY", "This import is already being processed.")
