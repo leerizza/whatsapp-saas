@@ -294,3 +294,83 @@ test('campaign list and a new draft without an approved template', async ({ page
   await expect(page.getByText(/belum dapat dikirim sampai pemilik/)).toBeVisible();
   await checkLayout(page);
 });
+
+test('run a campaign end to end in MOCK', async ({ page }) => {
+  test.setTimeout(120_000);
+  await register(page, newEmail('hana'));
+  await createWorkspace(page, `Toko ${randomUUID().slice(0, 6)}`);
+
+  await page.getByRole('link', { name: 'Integrasi' }).click();
+  const label = `Nomor ${randomUUID().slice(0, 6)}`;
+  await page.getByLabel('Nama akun').fill(label);
+  await page.getByLabel('WABA ID').fill('waba-uji');
+  await page.getByLabel('Phone number ID').fill(`pn-uji-${randomUUID().slice(0, 8)}`);
+  await page.getByRole('button', { name: 'Hubungkan' }).click();
+  await page.getByRole('button', { name: `Validasi ${label}` }).click();
+  await expect(page.getByText('Terhubung', { exact: true })).toBeVisible({ timeout: 20_000 });
+
+  // One synthetic contact who agreed to appointment reminders, in one group.
+  await page.getByRole('link', { name: 'Kontak' }).click();
+  const phone = `+62812${String(Math.floor(Math.random() * 1e9)).padStart(9, '0')}`;
+  await page.getByRole('button', { name: 'Tambah kontak' }).click();
+  await page.getByLabel('Nama lengkap').fill('Siti Sintetis');
+  await page.getByLabel('Nomor WhatsApp').fill(phone);
+  await page.getByRole('button', { name: 'Simpan' }).click();
+  await page.getByRole('button', { name: 'Persetujuan' }).click();
+  await page.getByLabel('Sumber').first().fill('formulir pendaftaran');
+  await page.getByLabel('Bukti').fill(`berkas-${randomUUID().slice(0, 8)}`);
+  await page.getByRole('button', { name: 'Catat persetujuan' }).click();
+  await expect(page.getByText('Setuju · Pengingat janji', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Tutup' }).click();
+  await page.getByRole('button', { name: 'Tambah grup' }).click();
+  await page.getByLabel('Nama', { exact: true }).fill('Pelanggan uji');
+  await page.getByRole('button', { name: 'Simpan' }).click();
+  await page.getByRole('button', { name: 'Anggota' }).click();
+  await page.getByRole('checkbox', { name: /Siti Sintetis/ }).check();
+  await page.getByRole('button', { name: 'Simpan anggota' }).click();
+  await expect(page.getByRole('dialog')).toBeHidden();
+
+  // The simulator approves a template named mock_approved_… at once (D33).
+  await page.getByRole('link', { name: 'Template' }).click();
+  const name = `mock_approved_${randomUUID().slice(0, 8)}`;
+  await page.getByRole('button', { name: 'Buat template' }).click();
+  await page.getByLabel('Nama template').fill(name);
+  await page.getByLabel('Isi pesan').fill('Halo {{1}}, janji Anda besok.');
+  await page.getByRole('button', { name: 'Simpan draf' }).click();
+  await page.getByRole('button', { name: 'Kirim ke penyedia' }).click();
+  await page.getByRole('button', { name: 'Kirim', exact: true }).click();
+  await expect(page.getByText('Disetujui', { exact: true })).toBeVisible({ timeout: 20_000 });
+
+  // Nothing is sent before the owner sets this month's limit (D28).
+  await page.getByRole('link', { name: 'Pengaturan' }).click();
+  await page.getByLabel('Batas bulanan (Rupiah)').fill('500000');
+  await page.getByRole('button', { name: 'Simpan batas' }).click();
+  await expect(page.getByText(/dipesan dari Rp/)).toBeVisible();
+
+  await page.getByRole('link', { name: 'Kampanye' }).click();
+  await page.getByRole('link', { name: 'Buat kampanye' }).click();
+  await page.getByLabel('Nama kampanye').fill('Pengingat uji');
+  await expect(page.getByLabel('Template')).toHaveValue(/.+/);
+  await page.getByRole('button', { name: 'Simpan dan lanjutkan' }).click();
+  await page.getByRole('checkbox', { name: 'Pelanggan uji' }).check();
+  await page.getByRole('button', { name: 'Simpan dan lanjutkan' }).click();
+  await expect(page.getByLabel('Variabel {{1}}')).toHaveValue('full_name');
+  await page.getByRole('button', { name: 'Simpan dan lanjutkan' }).click();
+  await page.getByRole('button', { name: 'Validasi sekarang' }).click();
+  await expect(page.getByText('Halo Siti Sintetis, janji Anda besok.')).toBeVisible();
+  await expect(page.getByText('Estimasi biaya; tagihan aktual dapat berbeda.')).toBeVisible();
+  await checkLayout(page);
+  await page.getByRole('button', { name: /Konfirmasi untuk 1 penerima/ }).click();
+  await page.getByRole('button', { name: 'Kirim sekarang' }).click();
+  await expect(page.getByText(/tidak dapat\s+ditarik kembali/)).toBeVisible();
+  await page.getByRole('button', { name: 'Ya, kirim' }).click();
+
+  // The worker sends through the MOCK adapter; acceptance is shown as acceptance only.
+  const summary = page.getByRole('region', { name: 'Ringkasan' });
+  await expect(summary.getByText('Selesai', { exact: true })).toBeVisible({ timeout: 20_000 });
+  const results = page.getByRole('table');
+  await expect(results.getByText('Siti Sintetis')).toBeVisible({ timeout: 20_000 });
+  await expect(results.getByText('Diterima penyedia')).toBeVisible();
+  await expect(results.getByText(phone)).toHaveCount(0);
+  await checkLayout(page);
+});

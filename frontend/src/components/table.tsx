@@ -8,9 +8,21 @@
 import type { ComponentProps } from 'react';
 import { cn } from '../lib/utils';
 
-export function Table({ className, ...props }: ComponentProps<'table'>) {
+/**
+ * `scrollLabel` is for a table with no links or buttons in it: on a narrow screen its
+ * wrapper scrolls, and only a focusable, named region lets the keyboard scroll it
+ * (axe `scrollable-region-focusable`). Tables with controls already have a focus stop.
+ */
+export function Table({
+  className,
+  scrollLabel,
+  ...props
+}: ComponentProps<'table'> & { scrollLabel?: string | undefined }) {
   return (
-    <div className="w-full overflow-x-auto rounded-md border border-line-soft bg-surface">
+    <div
+      className="w-full overflow-x-auto rounded-md border border-line-soft bg-surface focus-visible:outline-2 focus-visible:outline-accent"
+      {...(scrollLabel ? { tabIndex: 0, role: 'region', 'aria-label': scrollLabel } : {})}
+    >
       <table className={cn('w-full border-collapse text-left', className)} {...props} />
     </div>
   );

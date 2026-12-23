@@ -58,14 +58,14 @@ export function CampaignPage() {
 }
 
 function Monitor({ workspaceId, campaignId }: { workspaceId: string; campaignId: string }) {
+  // When this page started watching; polling slows down from here.
+  const [since] = useState(() => Date.now());
   const workspace = useQuery(workspaceQuery(workspaceId));
   // The worker moves the campaign; the page reads it again, more slowly over time.
   const campaign = useQuery({
     ...campaignQuery(workspaceId, campaignId),
     refetchInterval: (query) =>
-      query.state.data && ACTIVE.has(query.state.data.status)
-        ? backoff(query.state.dataUpdateCount)
-        : false,
+      query.state.data && ACTIVE.has(query.state.data.status) ? backoff(Date.now() - since) : false,
   });
   if (workspace.isPending || campaign.isPending) return <Loading />;
   if (workspace.isError)
@@ -104,6 +104,7 @@ function Monitor({ workspaceId, campaignId }: { workspaceId: string; campaignId:
         campaign={current}
         timezone={timezone}
         polling={ACTIVE.has(current.status)}
+        since={since}
       />
     </>
   );
@@ -147,7 +148,7 @@ function Summary({ campaign, timezone }: { campaign: Campaign; timezone: string 
           <dd>{when(campaign.launched_at)}</dd>
         </div>
         <div>
-          <dt className="text-muted">Selesai</dt>
+          <dt className="text-muted">Waktu selesai</dt>
           <dd>{when(campaign.completed_at)}</dd>
         </div>
       </dl>
@@ -271,16 +272,18 @@ function Results({
   campaign,
   timezone,
   polling,
+  since,
 }: {
   workspaceId: string;
   campaign: Campaign;
   timezone: string;
   polling: boolean;
+  since: number;
 }) {
   const results = useInfiniteQuery({
     ...resultsQuery(workspaceId, campaign.id),
     enabled: campaign.launched_at !== null && campaign.launched_at !== undefined,
-    refetchInterval: (query) => (polling ? backoff(query.state.dataUpdateCount) : false),
+    refetchInterval: () => (polling ? backoff(Date.now() - since) : false),
   });
   const items = results.data?.pages.flatMap((page) => page.items) ?? [];
   return (
@@ -295,7 +298,7 @@ function Results({
         <Empty>Tidak ada penerima yang memenuhi syarat saat kampanye berjalan.</Empty>
       ) : (
         <>
-          <Table>
+          <Table scrollLabel="Tabel hasil per penerima">
             <TableCaption>Urut sesuai waktu pesan dibuat.</TableCaption>
             <TableHeader>
               <TableRow>

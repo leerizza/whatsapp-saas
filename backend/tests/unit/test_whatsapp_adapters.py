@@ -306,6 +306,32 @@ def test_mock_submit_follows_the_scenario_and_refuses_an_unsendable_account() ->
     assert [draft.name for draft in adapter.submitted] == ["pengingat_janji"]
 
 
+def test_mock_decides_review_by_name_prefix_only_in_the_simulator() -> None:
+    """D33: browser tests reach an approved template without a webhook or a real review."""
+    adapter = MockAdapter()
+    verdicts = {
+        name: adapter.submit_template(
+            ACCOUNT, TemplateDraft(name=name, language="id", category="UTILITY")
+        )
+        for name in ("mock_approved_janji", "mock_rejected_janji", "janji_mock_approved_")
+    }
+    assert {
+        name: result.status if isinstance(result, TemplateSubmitted) else None
+        for name, result in verdicts.items()
+    } == {
+        "mock_approved_janji": "APPROVED",
+        "mock_rejected_janji": "REJECTED",
+        # Only a prefix counts; anything else stays the realistic PENDING.
+        "janji_mock_approved_": "PENDING",
+    }
+    # An explicit scenario entry still wins over the name.
+    pinned = MockAdapter(MockScenario(template_status={"mock_approved_janji": "PENDING"}))
+    result = pinned.submit_template(
+        ACCOUNT, TemplateDraft(name="mock_approved_janji", language="id", category="UTILITY")
+    )
+    assert isinstance(result, TemplateSubmitted) and result.status == "PENDING"
+
+
 def test_mock_lists_the_templates_of_its_scenario() -> None:
     found = ProviderTemplate(
         provider_template_id="mock-tpl-1",

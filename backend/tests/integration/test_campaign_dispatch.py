@@ -1,6 +1,7 @@
 """Campaign launch and dispatch against PostgreSQL with the MOCK adapter (slice 3.2, D32).
 
-UAT-008b, 009, 010b, 013, 014, 015, 016, 017, 024 and 036. Contacts are synthetic and the
+UAT-008b, 009, 010b, 013, 014, 015, 016, 017 (status events through the webhook
+processor), 024 and 036. Contacts are synthetic and the
 adapter is the in-process MOCK: nothing leaves the machine, and "sent" below means a call
 to that fake. Quiet hours are switched off (equal start and end) except where tested, so
 the tests do not depend on the time of day.
@@ -19,6 +20,7 @@ import pytest
 from app.db.session import Database
 from app.integrations.whatsapp.mock import MockAdapter, MockScenario
 from app.workers.outbox import OutboxWorker
+from tests.conftest import SigningKey
 from tests.integration.campaign_world import (
     World,
     _consent,
@@ -27,8 +29,10 @@ from tests.integration.campaign_world import (
     world_fixture,  # noqa: F401 - offers the `world` fixture
 )
 from tests.integration.campaign_world import confirm as confirm_preview
-from tests.integration.conftest import SUPPRESSION_KEY, Api
+from tests.integration.conftest import SUPPRESSION_KEY, Api, Urls, serve
 from tests.integration.test_templates_api import drain
+from tests.integration.test_webhooks import SECRET, VERIFY, post
+from tests.integration.test_webhooks import statuses as status_events
 
 NO_QUIET = {"start": "00:00", "end": "00:00"}
 RATE = 30_000  # the synthetic MOCK tariff per UTILITY message, IDR minor units (D28)
@@ -531,18 +535,52 @@ def test_uat_017_late_events_change_counts_not_the_final_status(
     world: World,
     worker: OutboxWorker,
     admin: psycopg.Connection,
+    urls: Urls,
+    signing_key: SigningKey,
 ) -> None:
     set_limit(api, world)
     campaign = ready(api, world)
     control(api, world, "start", campaign)
     drain(worker)
     assert fetch(api, world, campaign)["status"] == "COMPLETED"
-    # Status events arrive after completion (their ordering rules are tested with the
-    # webhook processor); the campaign keeps its final status, the counts follow.
-    admin.execute(
-        "UPDATE app.messages SET status = 'READ' WHERE campaign_id = %s AND contact_id = %s",
+    row = admin.execute(
+        "SELECT m.id, m.provider_message_id, a.phone_number_id FROM app.messages m"
+        " JOIN app.whatsapp_accounts a ON a.id = m.account_id"
+        " WHERE m.campaign_id = %s AND m.contact_id = %s",
         (campaign["id"], world.contacts["siti"]),
-    )
+    ).fetchone()
+    assert row is not None
+    message_id, provider_id, phone_number_id = row
+
+    # Through the real webhook processor, after completion: READ before SENT, then the
+    # delivery, a duplicate of an old event, and a failure that comes too late to count.
+    def event(status: str, at: int) -> dict[str, Any]:
+        return {"id": provider_id, "status": status, "timestamp": str(1765800000 + at)}
+
+    with serve(urls, signing_key, meta_app_secret=SECRET, meta_webhook_verify_token=VERIFY) as hook:
+        for status, at in (("read", 300), ("sent", 100), ("delivered", 200), ("sent", 100)):
+            assert post(hook.client, status_events(phone_number_id, event(status, at))) == 200
+            drain(worker)
+        assert post(hook.client, status_events(phone_number_id, event("failed", 400))) == 200
+        drain(worker)
+
+    assert admin.execute(
+        "SELECT status FROM app.messages WHERE id = %s", (message_id,)
+    ).fetchone() == ("READ",)
+    events = admin.execute(
+        "SELECT type, extract(epoch FROM occurred_at)::bigint FROM app.message_events"
+        " WHERE message_id = %s AND type IN ('SENT', 'DELIVERED', 'READ', 'FAILED')"
+        " ORDER BY occurred_at",
+        (message_id,),
+    ).fetchall()
+    # Each event once, at the provider's own time (none invented); the late failure stays
+    # in the history only.
+    assert events == [
+        ("SENT", 1765800100),
+        ("DELIVERED", 1765800200),
+        ("READ", 1765800300),
+        ("FAILED", 1765800400),
+    ]
     later = fetch(api, world, campaign)
     assert later["status"] == "COMPLETED"
     assert later["message_counts"] == {"ACCEPTED": 1, "READ": 1}
