@@ -1,6 +1,6 @@
 # Plan: one test send through the Kapso sandbox (D25)
 
-Status: **APPROVED and built for MOCK, 23 December 2026.** The owner approved the plan and D25 ("ya, setuju, bangun dan tes di mode simulasi"). Steps 1 and 2 of section 5 are done; steps 3 to 5 have not happened. No request has been made to Kapso and no message has been sent.
+Status: **Done, 23 December 2026.** One owner-approved text message was accepted by the Kapso sandbox and arrived on the owner's phone (see PROGRESS). Earlier status: The owner approved the plan and D25 ("ya, setuju, bangun dan tes di mode simulasi"). Steps 1 and 2 of section 5 are done; steps 3 to 5 have not happened. No request has been made to Kapso and no message has been sent.
 
 ## 1. Why
 
