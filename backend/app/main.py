@@ -16,6 +16,7 @@ from app.api.routes import (
     groups,
     health,
     imports,
+    inbox,
     me,
     templates,
     webhooks,
@@ -32,6 +33,7 @@ from app.repositories.analytics import SqlAnalyticsUnitOfWork
 from app.repositories.campaigns import SqlCampaignUnitOfWork
 from app.repositories.contacts import SqlContactUnitOfWork
 from app.repositories.imports import SqlImportUnitOfWork
+from app.repositories.inbox import SqlInboxUnitOfWork
 from app.repositories.templates import SqlTemplateUnitOfWork
 from app.repositories.workspaces import SqlUnitOfWork
 from app.services.accounts import AccountService
@@ -39,6 +41,7 @@ from app.services.analytics import AnalyticsService
 from app.services.campaigns import CampaignService
 from app.services.contacts import ContactService
 from app.services.imports import ImportService
+from app.services.inbox import InboxService
 from app.services.templates import TemplateService
 from app.services.webhooks import WebhookConfig, WebhookReceiver
 from app.services.workspaces import WorkspaceService
@@ -85,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.templates = TemplateService(SqlTemplateUnitOfWork(database), settings.messaging_mode)
     app.state.campaigns = CampaignService(SqlCampaignUnitOfWork(database), settings.messaging_mode)
     app.state.analytics = AnalyticsService(SqlAnalyticsUnitOfWork(database))
+    app.state.inbox = InboxService(SqlInboxUnitOfWork(database), settings.messaging_mode)
     app.state.imports = ImportService(
         SqlImportUnitOfWork(database), build_storage(settings, http), settings.import_max_bytes
     )
@@ -128,5 +132,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(campaigns.router)
     app.include_router(campaigns.usage)
     app.include_router(analytics.router)
+    app.include_router(inbox.router)
     app.include_router(webhooks.router)
     return app

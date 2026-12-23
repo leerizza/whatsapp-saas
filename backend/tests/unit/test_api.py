@@ -101,8 +101,9 @@ def test_implemented_routes_match_the_contract(api: Api) -> None:
     }
     # Sprint 0 and 1, Sprint 2 (contacts, groups, consent, templates, imports), and Sprint 3
     # slices 3.1 and 3.2: campaign drafts, preview, confirmation, launch controls, results
-    # and the usage limit. Sprint 4 slice 4.1: overview, campaign and usage metrics.
-    assert len(implemented) == 66
+    # and the usage limit. Sprint 4 slice 4.1: overview, campaign and usage metrics;
+    # slice 4.2: the seven inbox operations (conversations, history, replies, notes).
+    assert len(implemented) == 73
     for operation_id, (method, path, operation) in implemented.items():
         assert documented[operation_id][:2] == (method, path)
         success = {code for code in operation["responses"] if code.startswith("2")}

@@ -12,6 +12,7 @@ import {
   CircleX,
   Clock,
   LoaderCircle,
+  MessageCircle,
   PencilLine,
   TriangleAlert,
   Unplug,
@@ -157,6 +158,8 @@ export const STATUS = {
       icon: TriangleAlert,
       detail: 'Status belum dapat dipastikan. Jangan kirim ulang sebelum diperiksa.',
     },
+    // An inbound message of the inbox (contract v1.8.0); it was never sent by us.
+    RECEIVED: { text: 'Pesan masuk', tone: 'neutral', icon: MessageCircle },
   } satisfies Record<Schemas['Message']['status'], Entry>,
 } as const;
 

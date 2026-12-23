@@ -52,6 +52,7 @@ from app.integrations.whatsapp.base import (
 )
 from app.services.imports import preview_version
 from app.workers import campaigns as dispatch
+from app.workers import replies
 from app.workers.imports import fail_job, run_commit, run_inspect, run_preview
 from app.workers.inbound import StatusNotMatched, WebhookProcessor
 from app.workers.templates import (
@@ -236,8 +237,8 @@ class OutboxWorker:
     ) -> None:
         """A message that ends without reaching the provider gives its money back."""
         OutboxWorker._set_status(connection, message_id, status, code)
+        dispatch.release(connection, message_id)  # nothing to give back without a reservation
         if campaign_id is not None:
-            dispatch.release(connection, message_id)
             dispatch.settle(connection, campaign_id)
 
     # Account validation -------------------------------------------------------------
@@ -533,8 +534,7 @@ class OutboxWorker:
                     self._set_status(connection, message.message_id, "PENDING", result.code, True)
                 else:
                     self._set_status(connection, message.message_id, "FAILED", result.code, True)
-                    if campaign_id is not None:
-                        dispatch.release(connection, UUID(message.message_id))
+                    dispatch.release(connection, UUID(message.message_id))
                     self._finish(connection, job, "DONE", result.reason[:256])
             if campaign_id is not None:
                 dispatch.settle(connection, campaign_id)
@@ -555,7 +555,7 @@ class OutboxWorker:
             campaign = dispatch.lock_campaign(connection, campaign_id) if campaign_id else None
             row = _row(
                 connection,
-                "SELECT m.id, m.status, m.payload, m.contact_id, m.account_id,"
+                "SELECT m.id, m.status, m.payload, m.contact_id, m.account_id, m.conversation_id,"
                 " a.waba_id, a.phone_number_id, a.status AS account_status, a.mode,"
                 " c.phone_e164, c.archived_at"
                 " FROM app.outbox_jobs j"
@@ -602,7 +602,13 @@ class OutboxWorker:
                 )
                 self._finish(connection, job, "DONE")
                 return None
-            if campaign is None and not self._has_consent(connection, row["contact_id"]):
+            reply = campaign is None and replies.is_reply(row["payload"])
+            # A reply checks consent for its own kind of message below (D35).
+            if (
+                campaign is None
+                and not reply
+                and not self._has_consent(connection, row["contact_id"])
+            ):
                 self._set_status(connection, message_id, "SKIPPED", "NO_CONSENT")
                 self._finish(connection, job, "DONE")
                 return None
@@ -623,6 +629,14 @@ class OutboxWorker:
                 self._end_unsent(connection, message_id, campaign_id, "SKIPPED", "NO_RECIPIENT")
                 self._finish(connection, job, "DONE")
                 return None
+            if reply:
+                checked = replies.check(
+                    connection, job.tenant_id, row, self._adapter.mode, self._clock()
+                )
+                if isinstance(checked, dispatch.Skip):
+                    self._end_unsent(connection, message_id, None, "SKIPPED", checked.code)
+                    self._finish(connection, job, "DONE")
+                    return None
             if campaign is not None:
                 verdict = dispatch.check(
                     connection, job.tenant_id, campaign, row, self._adapter.mode, self._clock()
@@ -663,7 +677,7 @@ class OutboxWorker:
             recipient = Recipient(phone_e164=row["phone_e164"], user_id=user_id)
             message: OutboundMessage
             if payload.get("type") == "text":
-                # Recorded only by the Kapso sandbox test send (D25).
+                # An inbox reply in the window, or the Kapso sandbox test send (D25).
                 message = TextMessage(str(message_id), recipient, str(payload.get("body", "")))
             else:
                 message = TemplateMessage(

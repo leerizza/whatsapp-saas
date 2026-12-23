@@ -989,6 +989,62 @@ UAT status: 008b, 009, 010b, 013, 014, 015, 016, 017, 023, 024 and 036 PASS in M
 
 Not run: any META_TEST or live send. The rate-missing pause and throughput are unchanged from slice 3.2.
 
+### Sprint 4 slice 4.2: inbox API and the service window: 23 December 2026 (macOS)
+Branch `feat/sprint-4-inbox`, from `main` after PR #40. This slice builds plan section 4.2 under the approved D34 to D36 and D39. How a reply is recorded, checked and paid for is **D41 (PROPOSED, for the owner to confirm in the PR)**. Everything ran in MOCK with synthetic data; nothing left the machine.
+
+What changed:
+- **Contract v1.8.0, additive (D34 a to f):**
+  - `GET /conversations/{id}` and `GET /conversations/{id}/notes`.
+  - `Conversation` gains `contact_name`, `tags`, `last_message_at` and `window_open`; never the number.
+  - Filters `status`, `assigned` (me, none, anyone) and `unread`.
+  - `read: true` on update.
+  - The reply refusal codes.
+  - `RECEIVED` in `Message.status` for inbound messages.
+- **Migration `0010_inbox`:**
+  - `conversation_notes`, written only by its author.
+  - Read and update policies on `conversations` for owner, admin and operator.
+  - A reply-only insert policy on `messages` (OUTBOUND, PENDING, of a conversation, no campaign) and on `outbox_jobs` (one SEND_MESSAGE job per reply, keyed by the message).
+  - The SERVICE price category with a labelled synthetic MOCK tariff.
+  - An index for the inbox list.
+- **API:**
+  - List, read and update conversations (assign, tags, resolve, the shared read mark).
+  - History of the account and contact, campaign messages included.
+  - Notes.
+  - Replies, answering 202 when recorded and queued.
+  - A reply is refused with the reason before anything is written (D35, D36):
+    - opt-out;
+    - account not connected;
+    - window closed for free text;
+    - for a template: not approved, wrong purpose, no consent for the purpose, or a missing variable;
+    - no limit, no rate, or no room in the limit.
+- **Worker:**
+  - Repeats those checks at dispatch, then reserves the cost (`workers/replies.py`). A reply that can no longer go ends SKIPPED and keeps nothing reserved.
+  - Reservations of non-campaign messages are now given back on refusal too.
+- **Page change:** "Pesan masuk" as the label of `RECEIVED`. The Kotak Masuk page itself is slice 4.3.
+
+| Check | Command | Result |
+|---|---|---|
+| Integration, run alone | `make test-integration` | 227 passed. New `test_inbox.py`, 12 tests. UAT-022: free text 23 h 59 m after the inbound message is accepted and sent, 24 h 01 m after it is refused with `WINDOW_CLOSED`; a template outside the window needs consent for its purpose; an opted-out contact gets nothing; a reply that waited past the window (worker clock +2 h) is SKIPPED before any attempt with nothing reserved; a consent withdrawn while queued stops a template; outbound messages never open the window. Also: no limit, and a limit that fits one reply (the second is skipped at dispatch, a third refused); a repeated key records once, a changed body is 409; list order, unread counts, the shared read mark, assignment, tags, search and status filters, no number in any answer; history and notes; viewer 403, stranger 404, another workspace 404 for every operation; one flow through the real signed webhook; the database policies refuse a sent-looking message, a second job and a viewer's write. The test file ran three times in a row green |
+| Mutation | The worker's window check removed; the worker's opt-out check removed; the API window doubled; the API purpose consent skipped; the PENDING condition removed from the reply policy | Each made a named test fail, then reverted (`cmp` against the saved files) |
+| Unit | `pytest tests/unit` | PASS. New `test_inbox_window.py` (the window's edges). The route test counts 73 operations; the migration test lists `conversation_notes` |
+| Lint, types, contract | `make check` | PASS |
+| Component | `npm test` | 98 passed |
+| Browser | `npx playwright test` on the local MOCK stack | 8 passed (no inbox page yet) |
+
+Found and fixed while testing:
+- **Downgrade:** the first downgrade of 0010 deleted the SERVICE rates and failed, because usage records pointed at them. It now keeps the rates and restores the old check as NOT VALID, and the seed does not insert them twice.
+- **Flaky budget test:** one test assumed which of two queued replies the worker takes first. It now accepts either.
+
+UAT status: UAT-022 PASS at API level in MOCK. The Playwright part is slice 4.3.
+
+Not done:
+- **Local database:** not upgraded to 0010; `make up` applies it once the PR is final.
+- **Live sends:** no META_TEST or live send.
+
+Open risks:
+- **Search speed:** contact-name search is a plain `ILIKE` without a trigram index (`pg_trgm` is not installed), not measured on 10 000 conversations.
+- **SERVICE price:** no verified rate is recorded, so a META_TEST free-text reply is refused with `RATE_MISSING` by design.
+
 ### Sprint 4 slice 4.1: analytics: 23 December 2026 (macOS)
 Branch `feat/sprint-4-analytics`, from `main` after PR #39. The Sprint 4 plan (`docs/plans/SPRINT_4_PLAN.md`) is APPROVED with D34 to D39. This slice builds plan section 4.1. How viewers read aggregates is **D40 (PROPOSED, for the owner to confirm in the PR)**. Everything ran in MOCK with synthetic data; nothing left the machine.
 

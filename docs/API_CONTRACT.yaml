@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: WhatsApp Campaign & Automation Platform API
-  version: 1.7.0
+  version: 1.8.0
   description: Draft PoC/MVP contract. Production disabled; commercial billing/onboarding deferred. Workspace header
     is context only, never authorization. Error responses are normalized. Async 202 is acceptance of job, not delivery.
     Idempotency key reuse with different payload yields 409. JSON objects marked generic are extension points requiring
@@ -4373,13 +4373,34 @@ paths:
     get:
       operationId: list_conversations
       summary: List conversations
-      description: Tenant-scoped operation; authorization and validation required.
+      description: Latest inbound message first. `q` searches the contact's name, never the number (D34).
       x-roles: OWNER,ADMIN,OPERATOR
       parameters:
       - $ref: '#/components/parameters/Workspace'
       - *id002
       - *id003
       - *id004
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - OPEN
+          - RESOLVED
+      - name: assigned
+        in: query
+        description: me (assigned to the caller), none (unassigned) or anyone (the default).
+        schema:
+          type: string
+          enum:
+          - me
+          - none
+          - anyone
+      - name: unread
+        in: query
+        description: true lists only conversations with inbound messages after the read mark.
+        schema:
+          type: boolean
       responses:
         '200':
           description: Success
@@ -4436,6 +4457,72 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
   /api/v1/conversations/{id}:
+    get:
+      operationId: get_conversation
+      summary: Get conversation
+      description: One conversation with its contact name and service window, computed on the server clock (D34, D35).
+      x-roles: OWNER,ADMIN,OPERATOR
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/Workspace'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict or stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     patch:
       operationId: update_conversation
       summary: Update conversation
@@ -4580,7 +4667,11 @@ paths:
     post:
       operationId: reply_message
       summary: Reply message
-      description: Enforce service window and consent/purpose before dispatch; no free-form outside window.
+      description: 'Enforce service window and consent/purpose before dispatch; no free-form outside window.
+        202 means the reply is recorded and queued, not sent. Refusals (422): WINDOW_CLOSED, CONTACT_SUPPRESSED,
+        NO_CONSENT_FOR_PURPOSE, TEMPLATE_NOT_APPROVED, PURPOSE_CATEGORY_MISMATCH, MISSING_VARIABLE,
+        ACCOUNT_NOT_CONNECTED, BUDGET_LIMIT_MISSING, RATE_MISSING, BUDGET_EXCEEDED (D34 to D36). The worker repeats
+        the checks at dispatch; a reply that can no longer be sent ends SKIPPED with the same code.'
       x-roles: OWNER,ADMIN,OPERATOR
       parameters:
       - name: id
@@ -4653,6 +4744,74 @@ paths:
               - $ref: '#/components/schemas/TextReply'
               - $ref: '#/components/schemas/TemplateReply'
   /api/v1/conversations/{id}/notes:
+    get:
+      operationId: list_notes
+      summary: List notes
+      description: Internal notes, oldest first. Notes are never sent (D34, D39).
+      x-roles: OWNER,ADMIN,OPERATOR
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/Workspace'
+      - *id002
+      - *id003
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotePage'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict or stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     post:
       operationId: create_note
       summary: Create note
@@ -6520,6 +6679,7 @@ components:
           - SKIPPED
           - CANCELLED
           - UNKNOWN
+          - RECEIVED
         provider_message_id:
           type:
           - string
@@ -6576,6 +6736,23 @@ components:
           - string
           - 'null'
           format: uuid
+        contact_name:
+          type:
+          - string
+          - 'null'
+          description: The contact's name. Never a phone number (D34).
+        tags:
+          type: array
+          items:
+            type: string
+        last_message_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        window_open:
+          type: boolean
+          description: Whether free text may be sent now, on the server clock (D35).
       required:
       - id
       - contact_id
@@ -6586,6 +6763,11 @@ components:
     ConversationPatch:
       type: object
       properties:
+        read:
+          type: boolean
+          enum:
+          - true
+          description: Marks every inbound message so far as read, for everyone in the workspace (D39).
         status:
           type: string
           enum:
@@ -6598,8 +6780,11 @@ components:
           format: uuid
         tags:
           type: array
+          maxItems: 20
           items:
             type: string
+            minLength: 1
+            maxLength: 32
       additionalProperties: false
     TextReply:
       type: object
@@ -6640,6 +6825,41 @@ components:
       - template_version_id
       - variables
       - purpose
+      additionalProperties: false
+    Note:
+      type: object
+      properties:
+        id: *id001
+        body:
+          type: string
+        author_user_id: *id001
+        author_name:
+          type:
+          - string
+          - 'null'
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - body
+      - author_user_id
+      - created_at
+      additionalProperties: false
+    NotePage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Note'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+      required:
+      - items
+      - next_cursor
       additionalProperties: false
     NoteInput:
       type: object
