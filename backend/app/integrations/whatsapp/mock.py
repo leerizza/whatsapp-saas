@@ -45,6 +45,9 @@ class MockScenario:
     template_status: dict[str, TemplateStatus] = field(default_factory=dict)
     refuse_templates: dict[str, str] = field(default_factory=dict)
     provider_templates: dict[str, list[ProviderTemplate]] = field(default_factory=dict)
+    # Outcomes taken in turn per recipient, then `outcomes` (e.g. 429 then accept, UAT-009).
+    sequences: dict[str, list[Outcome]] = field(default_factory=dict)
+    retry_after: float | None = None
 
 
 @dataclass
@@ -80,11 +83,17 @@ class MockAdapter:
 
     def _outcome(self, message_id: str, phone: str | None, user_id: str | None) -> SendResult:
         target = phone or user_id or ""
-        outcome = self.scenario.outcomes.get(target, "ACCEPT")
+        queued = self.scenario.sequences.get(target)
+        outcome = queued.pop(0) if queued else self.scenario.outcomes.get(target, "ACCEPT")
         if outcome == "REJECT":
             return Rejected(reason="simulated permanent rejection", retryable=False, code="MOCK")
         if outcome == "RATE_LIMIT":
-            return Rejected(reason="simulated rate limit", retryable=True, code="429")
+            return Rejected(
+                reason="simulated rate limit",
+                retryable=True,
+                code="429",
+                retry_after=self.scenario.retry_after,
+            )
         if outcome == "TIMEOUT":
             return Unknown(reason="simulated timeout after sending")
         # The same message always gets the same ID, so replays are recognisable.

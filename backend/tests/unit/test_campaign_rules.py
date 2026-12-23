@@ -106,3 +106,24 @@ def test_equal_start_and_end_means_no_quiet_hours() -> None:
 def test_the_preview_hash_ignores_key_order() -> None:
     assert rules.preview_hash({"a": 1, "b": [2]}) == rules.preview_hash({"b": [2], "a": 1})
     assert rules.preview_hash({"a": 1}) != rules.preview_hash({"a": 2})
+
+
+def test_a_quiet_send_waits_for_the_next_local_end() -> None:
+    quiet = rules.DEFAULT_QUIET_HOURS  # 21:00-08:00 Jakarta, 14:00-01:00 UTC
+    evening = datetime(2026, 12, 23, 15, 30, tzinfo=UTC)  # 22:30 local
+    assert rules.quiet_until(evening, "Asia/Jakarta", quiet) == datetime(
+        2026, 12, 24, 1, 0, tzinfo=UTC
+    )
+    early = datetime(2026, 12, 23, 0, 30, tzinfo=UTC)  # 07:30 local, same morning
+    assert rules.quiet_until(early, "Asia/Jakarta", quiet) == datetime(
+        2026, 12, 23, 1, 0, tzinfo=UTC
+    )
+    noon = datetime(2026, 12, 23, 5, 0, tzinfo=UTC)
+    assert rules.quiet_until(noon, "Asia/Jakarta", quiet) is None
+
+
+def test_due_means_no_schedule_or_a_past_one() -> None:
+    now = datetime(2026, 12, 23, 5, 0, tzinfo=UTC)
+    assert rules.is_due(None, now)
+    assert rules.is_due(now, now)
+    assert not rules.is_due(datetime(2026, 12, 23, 6, 0, tzinfo=UTC), now)

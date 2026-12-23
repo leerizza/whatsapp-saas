@@ -1584,6 +1584,22 @@ export interface components {
             approved_at?: string | null;
             /** Format: date-time */
             created_at?: string;
+            /**
+             * @description Why the campaign is PAUSED (a person, or a dispatch check that stopped it); null otherwise (D32).
+             * @enum {string|null}
+             */
+            status_reason?: "MANUAL" | "ACCOUNT_NOT_CONNECTED" | "TEMPLATE_NOT_APPROVED" | "BUDGET_LIMIT_MISSING" | "BUDGET_EXHAUSTED" | "CAMPAIGN_BUDGET_EXHAUSTED" | "RATE_MISSING" | null;
+            /**
+             * Format: date-time
+             * @description When its messages were written. Acceptance is not delivery.
+             */
+            launched_at?: string | null;
+            /** Format: date-time */
+            completed_at?: string | null;
+            /** @description Messages by status, from the latest provider events; on a single campaign once launched, null in lists. Late events change these counts, never the campaign's final status. */
+            message_counts?: {
+                [key: string]: number;
+            } | null;
         };
         Quote: {
             /** Format: uuid */
@@ -1646,6 +1662,10 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             last_error_code?: string | null;
+            /** Format: uuid */
+            contact_id?: string | null;
+            /** @description The contact's name, for campaign results (D30). Never a phone number. */
+            contact_name?: string | null;
         };
         Conversation: {
             /** Format: uuid */
