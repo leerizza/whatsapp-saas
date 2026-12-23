@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: WhatsApp Campaign & Automation Platform API
-  version: 1.5.0
+  version: 1.6.0
   description: Draft PoC/MVP contract. Production disabled; commercial billing/onboarding deferred. Workspace header
     is context only, never authorization. Error responses are normalized. Async 202 is acceptance of job, not delivery.
     Idempotency key reuse with different payload yields 409. JSON objects marked generic are extension points requiring
@@ -6345,6 +6345,39 @@ components:
         created_at:
           type: string
           format: date-time
+        status_reason:
+          type:
+          - string
+          - 'null'
+          enum:
+          - MANUAL
+          - ACCOUNT_NOT_CONNECTED
+          - TEMPLATE_NOT_APPROVED
+          - BUDGET_LIMIT_MISSING
+          - BUDGET_EXHAUSTED
+          - CAMPAIGN_BUDGET_EXHAUSTED
+          - RATE_MISSING
+          - null
+          description: Why the campaign is PAUSED (a person, or a dispatch check that stopped it); null otherwise (D32).
+        launched_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: When its messages were written. Acceptance is not delivery.
+        completed_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        message_counts:
+          type:
+          - object
+          - 'null'
+          description: Messages by status, from the latest provider events; on a single campaign once launched, null in lists. Late events change these counts, never the campaign's final status.
+          additionalProperties:
+            type: integer
+            minimum: 0
       required:
       - id
       - name
@@ -6500,6 +6533,16 @@ components:
           type:
           - string
           - 'null'
+        contact_id:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        contact_name:
+          type:
+          - string
+          - 'null'
+          description: The contact's name, for campaign results (D30). Never a phone number.
       required:
       - id
       - direction

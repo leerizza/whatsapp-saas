@@ -38,6 +38,17 @@ class CampaignInput(Model):
     currency: Currency
 
 
+StatusReason = Literal[
+    "MANUAL",
+    "ACCOUNT_NOT_CONNECTED",
+    "TEMPLATE_NOT_APPROVED",
+    "BUDGET_LIMIT_MISSING",
+    "BUDGET_EXHAUSTED",
+    "CAMPAIGN_BUDGET_EXHAUSTED",
+    "RATE_MISSING",
+]
+
+
 class Campaign(Model):
     id: UUID
     name: str
@@ -55,6 +66,10 @@ class Campaign(Model):
     preview_hash: str | None
     approved_at: datetime | None
     created_at: datetime
+    status_reason: StatusReason | None = None
+    launched_at: datetime | None = None
+    completed_at: datetime | None = None
+    message_counts: dict[str, int] | None = None
 
 
 class Quote(Model):
@@ -87,6 +102,39 @@ class CampaignPreview(Model):
 
 class RevisionInput(Model):
     revision: int
+
+
+class ScheduleInput(Model):
+    schedule_at: datetime
+    revision: int
+
+
+MessageStatus = Literal[
+    "PENDING",
+    "QUEUED",
+    "ACCEPTED",
+    "SENT",
+    "DELIVERED",
+    "READ",
+    "FAILED",
+    "SKIPPED",
+    "CANCELLED",
+    "UNKNOWN",
+]
+
+
+class Message(Model):
+    """One campaign result row (contract `Message`), with the contact's name (D30)."""
+
+    id: UUID
+    direction: Literal["INBOUND", "OUTBOUND"]
+    status: MessageStatus
+    provider_message_id: str | None
+    body: str | None
+    created_at: datetime
+    last_error_code: str | None
+    contact_id: UUID | None
+    contact_name: str | None
 
 
 class CampaignConfirm(Model):

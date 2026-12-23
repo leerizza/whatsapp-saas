@@ -188,3 +188,20 @@ def in_quiet_hours(moment: datetime, timezone: str, quiet: Mapping[str, str]) ->
     if start < end:
         return start <= now < end
     return now >= start or now < end
+
+
+def quiet_until(moment: datetime, timezone: str, quiet: Mapping[str, str]) -> datetime | None:
+    """When a send held by the quiet hours may go (D27): the next local end time, in UTC.
+    None outside the quiet hours. A send is deferred to it, never skipped."""
+    if not in_quiet_hours(moment, timezone, quiet):
+        return None
+    zone = ZoneInfo(timezone)
+    local = moment.astimezone(zone)
+    end = datetime.combine(local.date(), _clock(quiet["end"]), tzinfo=zone)
+    if end <= local:
+        end = datetime.combine(local.date() + timedelta(days=1), _clock(quiet["end"]), zone)
+    return end.astimezone(UTC)
+
+
+def is_due(schedule_at: datetime | None, moment: datetime) -> bool:
+    return schedule_at is None or schedule_at <= moment

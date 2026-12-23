@@ -843,5 +843,53 @@ Not done in this slice (by plan): start, schedule, pause, resume, cancel, result
 
 Note: `MISSING_VARIABLE` was added to the approved reason list (D30) because a send must not carry an empty parameter.
 
+### Sprint 3 slice 3.2: launch and dispatch: 23 December 2026 (macOS)
+Branch `feat/sprint-3-dispatch`, from `main` after PR #36. This builds plan section 3.2. How it keeps the plan, and the two places it differs, are in **D32 (PROPOSED, for the owner to confirm)**. All of it ran in MOCK: the adapter is the in-process fake, and nothing left the machine.
+
+What changed:
+- **Contract v1.6.0, additive.**
+  - `Campaign` gains `status_reason`, `launched_at`, `completed_at` and `message_counts`.
+  - `Message` gains `contact_id` and `contact_name`, so campaign results name the contact and never show the number (D30).
+- **Migration `0008_campaign_dispatch`.**
+  - New outbox kind `RUN_CAMPAIGN`, with `outbox_jobs.campaign_id`. Owner, admin and operator may enqueue it.
+  - `campaigns` gains `status_reason`, `launched_at` and `completed_at`. A check requires `completed_at` exactly in a final status.
+  - `usage_records` gains `limit_id`.
+  - New grants: the worker's reserved and settled columns; job attempts; `available_at` on insert.
+  - A read policy on `message_attempts` for owner, admin and operator.
+  - A results index.
+- **API.**
+  - start, schedule (from 1 minute to 30 days ahead), pause, resume, cancel, and paged results.
+  - Every control answers 202 and only moves the campaign and queues a job. Start, schedule and resume need the owner's limit for this month (`BUDGET_LIMIT_MISSING`, D28), a connected account and an approved template.
+- **Worker (`app/workers/campaigns.py`).**
+  - **Launch** writes the frozen snapshot's messages, rendered by the one renderer, and one send job each.
+  - **Before each attempt:** campaign RUNNING; account connected (otherwise the campaign pauses, UAT-010b); template approved; contact not archived; consent for the purpose (D29); not suppressed; frequency cap (D27).
+  - **Quiet hours** defer the job without spending an attempt (D27).
+  - **Budget:** an atomic reservation under the limit row's lock, against both the campaign's budget and the workspace limit (UAT-015).
+  - **Money:** given back when a message ends unsent, kept by accepted and UNKNOWN messages.
+  - **Rate limits:** 429 backs off within the cap and honours the provider's `Retry-After`, which the Meta adapter now reads (UAT-009).
+  - **Completion:** COMPLETED, or COMPLETED_WITH_ERRORS when any message is FAILED or UNKNOWN.
+  - Messages without a campaign keep their old checks.
+- **MOCK adapter:** outcome sequences per recipient, and a retry hint.
+- **The 3.1 preview** now counts the frequency cap from first attempts, as dispatch does.
+
+| Check | Command | Result |
+|---|---|---|
+| Migration | `alembic downgrade 0007`, `upgrade head`, more than once on the local database | PASS |
+| Lint, types, contract | `make check` | PASS |
+| Unit | `pytest tests/unit` (adds quiet hours deferral and due time) | PASS |
+| Integration, run alone | `make test-integration` | 209 passed. New `test_campaign_dispatch.py`: UAT-008b (700 recipients: 698 accepted, 1 refused, 1 timeout, 700 fake calls, results without numbers), 009, 010b, 013, 014, 015 (two campaigns racing for one limit across 6 workers; a held limit row), 016 and 024 (crash after the attempt, duplicate job, pause and resume), 017, 036, and the state machine |
+| Mutation | Reservation never released; limit row read without its lock | Each made tests fail (008b and 009; the lock test), then reverted |
+| Frontend | `npx tsc -b`, `npm test` (types regenerated) | PASS, 77 passed |
+
+UAT status (MOCK, synthetic data): 008b, 009, 010b, 013, 014, 015, 016, 023 (3.1), 024 and 036 PASS at the API and worker level.
+
+UAT-017 is PARTIAL. A late status changes `message_counts` and never the final status. The ordering of status events themselves (READ before SENT, duplicates) is covered by the existing `test_webhooks.py::test_status_events_move_forward_only`, not run here through a campaign.
+
+Not run: any META_TEST or live send. The rate-missing pause is built but untested, because MOCK always has its synthetic rate and the rates table is written only by migrations. The pages are slice 3.3.
+
+Open risks:
+- Dispatch for one campaign takes turns on the campaign row; throughput is bounded by that, not measured.
+- A campaign whose month rolls over pauses with `BUDGET_LIMIT_MISSING` until the owner sets the new month's limit.
+
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

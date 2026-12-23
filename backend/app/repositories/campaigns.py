@@ -9,7 +9,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime
 from typing import Any, Protocol
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import Connection, text
 
@@ -22,7 +22,8 @@ from app.repositories.workspaces import Row, SqlWorkspaceRepository, WorkspaceRe
 _CAMPAIGN = (
     "c.id, c.name, c.account_id, c.template_version_id, c.purpose, c.audience_filter,"
     " c.variable_mapping, c.budget_minor, c.currency, c.status, c.revision, c.schedule_at,"
-    " c.preview_hash, c.approved_at, c.created_at,"
+    " c.preview_hash, c.approved_at, c.created_at, c.status_reason, c.launched_at,"
+    " c.completed_at,"
     " coalesce((SELECT array_agg(g.group_id ORDER BY g.created_at, g.group_id)"
     "   FROM app.campaign_groups g WHERE g.campaign_id = c.id), '{}') AS group_ids"
 )
@@ -59,6 +60,14 @@ class CampaignRepository(Protocol):
     def has_messages(self, campaign_id: UUID) -> bool: ...
     def current_limit(self, period_start: datetime) -> Row | None: ...
     def save_limit(self, tenant_id: UUID, values: dict[str, Any], user_id: UUID) -> Row: ...
+    def transition(
+        self, campaign_id: UUID, status: str, reason: str | None, schedule_at: datetime | None
+    ) -> None: ...
+    def enqueue_run(
+        self, tenant_id: UUID, campaign_id: UUID, available_at: datetime | None
+    ) -> None: ...
+    def message_counts(self, campaign_id: UUID) -> dict[str, int]: ...
+    def results(self, campaign_id: UUID, after: Position | None, limit: int) -> Sequence[Row]: ...
 
 
 class SqlCampaignRepository:
@@ -196,9 +205,13 @@ class SqlCampaignRepository:
             " (SELECT k.action FROM app.contact_consents k WHERE k.tenant_id = c.tenant_id"
             "   AND k.contact_id = c.id AND k.scope IN ('ALL', :purpose)"
             f"   ORDER BY {latest_first('k')} LIMIT 1) AS consent,"
-            " (SELECT count(*) FROM app.messages x WHERE x.tenant_id = c.tenant_id"
-            "   AND x.contact_id = c.id AND x.campaign_id IS NOT NULL"
-            "   AND x.campaign_id <> :campaign AND x.created_at > :since) AS recent"
+            # The frequency cap counts what dispatch counts (D27): messages of other
+            # campaigns that reached a send attempt in the window, whatever came of it.
+            " (SELECT count(DISTINCT x.id) FROM app.messages x"
+            "   JOIN app.message_attempts a ON a.tenant_id = x.tenant_id AND a.message_id = x.id"
+            "   WHERE x.tenant_id = c.tenant_id AND x.contact_id = c.id"
+            "   AND x.campaign_id IS NOT NULL AND x.campaign_id <> :campaign"
+            "   AND a.attempt_no = 1 AND a.started_at > :since) AS recent"
             " FROM members m JOIN app.contacts c ON c.id = m.contact_id"
             " ORDER BY c.created_at, c.id LIMIT :limit",
             campaign=campaign_id,
@@ -329,6 +342,66 @@ class SqlCampaignRepository:
         if row is None:
             raise RuntimeError("the new row is not readable in its own transaction")
         return row
+
+    def transition(
+        self, campaign_id: UUID, status: str, reason: str | None, schedule_at: datetime | None
+    ) -> None:
+        """Moves a campaign; the final statuses also stamp completed_at (migration 0008)."""
+        self._connection.execute(
+            text(
+                "UPDATE app.campaigns SET status = CAST(:status AS text),"
+                " status_reason = :reason, schedule_at = :schedule_at, updated_at = now(),"
+                " completed_at = CASE WHEN CAST(:status AS text) IN"
+                " ('COMPLETED', 'COMPLETED_WITH_ERRORS', 'CANCELLED', 'FAILED')"
+                " THEN now() END WHERE id = :id"
+            ),
+            {"status": status, "reason": reason, "schedule_at": schedule_at, "id": campaign_id},
+        )
+
+    def enqueue_run(
+        self, tenant_id: UUID, campaign_id: UUID, available_at: datetime | None
+    ) -> None:
+        """The worker writes the messages (D32); every transition that needs it gets a job
+        of its own, and the worker reads the campaign's state when it runs. No time means
+        now by the database's clock, which is the one the queue is claimed by."""
+        self._connection.execute(
+            text(
+                "INSERT INTO app.outbox_jobs (tenant_id, kind, campaign_id, dedup_key,"
+                " available_at) VALUES (:tenant_id, 'RUN_CAMPAIGN', :campaign_id, :dedup,"
+                " coalesce(CAST(:at AS timestamptz), now()))"
+            ),
+            {
+                "tenant_id": tenant_id,
+                "campaign_id": campaign_id,
+                "dedup": f"run:{campaign_id}:{uuid4()}",
+                "at": available_at,
+            },
+        )
+
+    def message_counts(self, campaign_id: UUID) -> dict[str, int]:
+        rows = self._connection.execute(
+            text(
+                "SELECT status, count(*) FROM app.messages WHERE campaign_id = :id GROUP BY status"
+            ),
+            {"id": campaign_id},
+        )
+        return {str(status): int(count) for status, count in rows}
+
+    def results(self, campaign_id: UUID, after: Position | None, limit: int) -> Sequence[Row]:
+        """Oldest first, as the messages were written; the name, never the number (D30)."""
+        where = " AND (m.created_at, m.id) > (:after_at, :after_id)" if after else ""
+        return self._rows(
+            "SELECT m.id, m.direction, m.status, m.provider_message_id,"  # noqa: S608 - fixed
+            " m.payload ->> 'body' AS body, m.created_at, m.last_error_code,"
+            " m.contact_id, c.full_name AS contact_name"
+            " FROM app.messages m"
+            " JOIN app.contacts c ON c.tenant_id = m.tenant_id AND c.id = m.contact_id"
+            f" WHERE m.campaign_id = :id{where} ORDER BY m.created_at, m.id LIMIT :limit",
+            id=campaign_id,
+            after_at=after[0] if after else None,
+            after_id=after[1] if after else None,
+            limit=limit,
+        )
 
 
 def _encoded(values: dict[str, Any]) -> dict[str, Any]:

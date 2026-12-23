@@ -288,6 +288,12 @@ def _blockers(health: Any, verdict: str) -> str:
     return "; ".join(found) or "no detail given"
 
 
+def _retry_after(response: httpx.Response) -> float | None:
+    """The Retry-After header in seconds, if the provider sent one (UAT-009)."""
+    value = response.headers.get("Retry-After", "")
+    return float(value) if value.isdigit() else None
+
+
 def _classify(response: httpx.Response) -> SendResult:
     status = response.status_code
     try:
@@ -306,7 +312,12 @@ def _classify(response: httpx.Response) -> SendResult:
         raw = data["error"].get("code")
         code = str(raw) if raw is not None else None
     if status == 429:
-        return Rejected(reason="rate limited", retryable=True, code=code or "429")
+        return Rejected(
+            reason="rate limited",
+            retryable=True,
+            code=code or "429",
+            retry_after=_retry_after(response),
+        )
     if 400 <= status < 500:
         # Error codes are not mapped to retries until verified against the official docs.
         return Rejected(reason=f"provider refused ({status})", retryable=False, code=code)

@@ -77,6 +77,7 @@ class Rejected:
     reason: str
     retryable: bool
     code: str | None = None
+    retry_after: float | None = None  # seconds, when the provider says how long to wait
 
 
 @dataclass(frozen=True)

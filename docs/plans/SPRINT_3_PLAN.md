@@ -1,7 +1,8 @@
 # Sprint 3 plan: campaign engine
 
 Status: **APPROVED**, 23 December 2026 (owner: "setuju semua rekomendasi, lanjut bangun 3.1").
-D27 to D31 are recorded in `DECISIONS.md`. Slice 3.1 is built (branch `feat/sprint-3-campaigns`).
+D27 to D31 are recorded in `DECISIONS.md`. Slice 3.1 is merged (PR #36). Slice 3.2 is built on branch
+`feat/sprint-3-dispatch`; how it keeps this plan, and where it differs, is D32 (proposed).
 
 Sprint 3 in `ROADMAP.md`: wizard, immutable audience, estimates, budget balance, send attempts,
 scheduler (Redis/Celery only if measured need), pause/cancel, dispatch checks. Exit evidence:

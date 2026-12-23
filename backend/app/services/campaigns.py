@@ -13,14 +13,16 @@
 - D29: the purpose fixes the template category, and consent is read for that purpose.
 - D28: estimates use the rates of the current mode. MOCK has a labelled synthetic tariff;
   without a rate for every eligible recipient there is no estimate and no confirmation.
-- Nothing here sends a message or reserves money; launch is slice 3.2.
+- Start, schedule, pause, resume and cancel (slice 3.2) only move the campaign and queue a
+  RUN_CAMPAIGN job; the worker writes the messages, checks each one again and reserves
+  money at dispatch (D32). A start needs the owner's limit for this month (D28).
 """
 
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
@@ -41,10 +43,12 @@ from app.schemas.campaigns import (
     CampaignPreview,
     ExcludedContact,
     LimitInput,
+    Message,
     QuietHours,
     Quote,
     RenderedMessage,
     RevisionInput,
+    ScheduleInput,
     Usage,
 )
 from app.schemas.workspaces import Page, Role
@@ -61,6 +65,10 @@ READERS: frozenset[Role] = frozenset({"OWNER", "ADMIN", "OPERATOR"})
 MANAGERS: frozenset[Role] = frozenset({"OWNER", "ADMIN"})
 CHECK_VIOLATION = "23514"
 SHOWN_EXCLUSIONS = 100
+SCHEDULE_LEAD = timedelta(minutes=1)
+SCHEDULE_HORIZON = timedelta(days=30)
+PAUSABLE = frozenset({"RUNNING", "SCHEDULED"})
+CANCELLABLE = frozenset({"DRAFT", "READY", "SCHEDULED", "RUNNING", "PAUSED"})
 SAMPLES = 3
 
 
@@ -82,7 +90,14 @@ def _campaign(row: Row) -> Campaign:
         preview_hash=row["preview_hash"],
         approved_at=row["approved_at"],
         created_at=row["created_at"],
+        status_reason=row["status_reason"],
+        launched_at=row["launched_at"],
+        completed_at=row["completed_at"],
     )
+
+
+def _message(row: Row) -> Message:
+    return Message(**{name: row[name] for name in Message.model_fields})
 
 
 def _quote(row: Row) -> Quote:
@@ -195,7 +210,24 @@ class CampaignService:
 
     def get_campaign(self, principal: Principal, tenant_id: UUID, campaign_id: UUID) -> Campaign:
         with self._authorized(principal, tenant_id, READERS) as (_, campaigns):
-            return _campaign(self._found(campaigns, campaign_id))
+            row = self._found(campaigns, campaign_id)
+            campaign = _campaign(row)
+            if row["launched_at"] is not None:
+                campaign.message_counts = campaigns.message_counts(campaign_id)
+            return campaign
+
+    def campaign_results(
+        self,
+        principal: Principal,
+        tenant_id: UUID,
+        campaign_id: UUID,
+        cursor: str | None,
+        limit: int,
+    ) -> Page[Message]:
+        after = decode_cursor(cursor)
+        with self._authorized(principal, tenant_id, READERS) as (_, campaigns):
+            self._found(campaigns, campaign_id)
+            return _page(campaigns.results(campaign_id, after, limit + 1), limit, _message)
 
     # Drafts -----------------------------------------------------------------------------
 
@@ -260,6 +292,213 @@ class CampaignService:
             workspace.audit(tenant_id, "campaign.reopened", "campaign", campaign_id, {})
             remember(workspace, tenant_id, operation, key, campaign.model_dump(mode="json"))
             return campaign
+
+    # Launch and its controls (slice 3.2) ------------------------------------------------
+
+    def _launchable(self, campaigns: CampaignRepository, tenant_id: UUID, row: Row) -> None:
+        """What start, schedule and resume need now; the worker checks again at dispatch."""
+        start, _ = rules.period_of(self._clock(), campaigns.timezone(tenant_id))
+        limit = campaigns.current_limit(start)
+        if limit is None or limit["currency"] != row["currency"]:
+            raise _invalid(
+                "BUDGET_LIMIT_MISSING",
+                f"The owner sets this month's {row['currency']} limit before a campaign starts.",
+            )
+        account = campaigns.account(row["account_id"])
+        if account is None or account["status"] != "CONNECTED":
+            raise _invalid(
+                "ACCOUNT_NOT_CONNECTED", "Connect and validate the WhatsApp account first."
+            )
+        if account["mode"] != self._mode:
+            raise _conflict(
+                "ACCOUNT_MODE_MISMATCH", "This account belongs to another messaging mode."
+            )
+        version = campaigns.template_version(row["template_version_id"])
+        if version is None or version["status"] != "APPROVED" or version["archived_at"]:
+            raise _invalid("TEMPLATE_NOT_APPROVED", "Only an approved template can be sent.")
+
+    def _control(
+        self,
+        principal: Principal,
+        tenant_id: UUID,
+        campaign_id: UUID,
+        revision: int,
+        key: str,
+        operation: str,
+        payload: dict[str, Any],
+        act: Callable[[CampaignRepository, Row], str],
+    ) -> Campaign:
+        """One idempotent, revision-checked transition; `act` moves it and names the audit
+        action. Nothing here writes a message: the worker does, from the queued job."""
+        digest = request_hash(payload)
+        with self._authorized(principal, tenant_id, READERS) as (workspace, campaigns):
+            earlier = claim(
+                workspace, tenant_id, f"{operation}:{campaign_id}", key, digest, self._deadline()
+            )
+            if earlier is not None:
+                return Campaign.model_validate(earlier)
+            row = self._found(campaigns, campaign_id, lock=True)
+            if row["revision"] != revision:
+                raise _stale()
+            action = act(campaigns, row)
+            campaign = _campaign(self._found(campaigns, campaign_id))
+            workspace.audit(tenant_id, action, "campaign", campaign_id, {"from": row["status"]})
+            remember(
+                workspace,
+                tenant_id,
+                f"{operation}:{campaign_id}",
+                key,
+                campaign.model_dump(mode="json"),
+            )
+            return campaign
+
+    def start_campaign(
+        self,
+        principal: Principal,
+        tenant_id: UUID,
+        campaign_id: UUID,
+        data: RevisionInput,
+        key: str,
+    ) -> Campaign:
+        def act(campaigns: CampaignRepository, row: Row) -> str:
+            if row["status"] != "READY":
+                raise _conflict("CAMPAIGN_NOT_READY", "Only a confirmed campaign starts.")
+            self._launchable(campaigns, tenant_id, row)
+            campaigns.transition(campaign_id, "RUNNING", None, None)
+            campaigns.enqueue_run(tenant_id, campaign_id, None)
+            return "campaign.started"
+
+        return self._control(
+            principal,
+            tenant_id,
+            campaign_id,
+            data.revision,
+            key,
+            "start_campaign",
+            data.model_dump(mode="json"),
+            act,
+        )
+
+    def schedule_campaign(
+        self,
+        principal: Principal,
+        tenant_id: UUID,
+        campaign_id: UUID,
+        data: ScheduleInput,
+        key: str,
+    ) -> Campaign:
+        def act(campaigns: CampaignRepository, row: Row) -> str:
+            if row["status"] != "READY":
+                raise _conflict("CAMPAIGN_NOT_READY", "Only a confirmed campaign is scheduled.")
+            now = self._clock()
+            if not now + SCHEDULE_LEAD <= data.schedule_at <= now + SCHEDULE_HORIZON:
+                raise _invalid(
+                    "SCHEDULE_OUT_OF_RANGE",
+                    "Choose a time at least a minute from now and within 30 days.",
+                )
+            self._launchable(campaigns, tenant_id, row)
+            campaigns.transition(campaign_id, "SCHEDULED", None, data.schedule_at)
+            campaigns.enqueue_run(tenant_id, campaign_id, data.schedule_at)
+            return "campaign.scheduled"
+
+        return self._control(
+            principal,
+            tenant_id,
+            campaign_id,
+            data.revision,
+            key,
+            "schedule_campaign",
+            data.model_dump(mode="json"),
+            act,
+        )
+
+    def pause_campaign(
+        self,
+        principal: Principal,
+        tenant_id: UUID,
+        campaign_id: UUID,
+        data: RevisionInput,
+        key: str,
+    ) -> Campaign:
+        def act(campaigns: CampaignRepository, row: Row) -> str:
+            if row["status"] not in PAUSABLE:
+                raise _conflict(
+                    "CAMPAIGN_NOT_PAUSABLE", "Only a running or scheduled campaign pauses."
+                )
+            # Sends already handed to the provider finish; no new attempt starts (D32).
+            campaigns.transition(campaign_id, "PAUSED", "MANUAL", row["schedule_at"])
+            return "campaign.paused"
+
+        return self._control(
+            principal,
+            tenant_id,
+            campaign_id,
+            data.revision,
+            key,
+            "pause_campaign",
+            data.model_dump(mode="json"),
+            act,
+        )
+
+    def resume_campaign(
+        self,
+        principal: Principal,
+        tenant_id: UUID,
+        campaign_id: UUID,
+        data: RevisionInput,
+        key: str,
+    ) -> Campaign:
+        def act(campaigns: CampaignRepository, row: Row) -> str:
+            if row["status"] != "PAUSED":
+                raise _conflict("CAMPAIGN_NOT_PAUSED", "Only a paused campaign resumes.")
+            self._launchable(campaigns, tenant_id, row)
+            now = self._clock()
+            due = row["launched_at"] is not None or rules.is_due(row["schedule_at"], now)
+            # TDD 7: back to RUNNING if due, else SCHEDULED.
+            status = "RUNNING" if due else "SCHEDULED"
+            campaigns.transition(campaign_id, status, None, row["schedule_at"])
+            campaigns.enqueue_run(tenant_id, campaign_id, None if due else row["schedule_at"])
+            return "campaign.resumed"
+
+        return self._control(
+            principal,
+            tenant_id,
+            campaign_id,
+            data.revision,
+            key,
+            "resume_campaign",
+            data.model_dump(mode="json"),
+            act,
+        )
+
+    def cancel_campaign(
+        self,
+        principal: Principal,
+        tenant_id: UUID,
+        campaign_id: UUID,
+        data: RevisionInput,
+        key: str,
+    ) -> Campaign:
+        def act(campaigns: CampaignRepository, row: Row) -> str:
+            if row["status"] not in CANCELLABLE:
+                raise _conflict("CAMPAIGN_NOT_CANCELLABLE", "This campaign has already ended.")
+            campaigns.transition(campaign_id, "CANCELLED", None, row["schedule_at"])
+            if row["launched_at"] is not None:
+                # The worker cancels what was not handed to the provider; an accepted or
+                # in-flight message cannot be recalled and keeps its true status.
+                campaigns.enqueue_run(tenant_id, campaign_id, None)
+            return "campaign.cancelled"
+
+        return self._control(
+            principal,
+            tenant_id,
+            campaign_id,
+            data.revision,
+            key,
+            "cancel_campaign",
+            data.model_dump(mode="json"),
+            act,
+        )
 
     # Audience ---------------------------------------------------------------------------
 

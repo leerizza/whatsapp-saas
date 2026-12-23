@@ -10,6 +10,9 @@ Rules this module keeps (TDD 6, D8):
   worker whose lease expired cannot overwrite the work of the worker that took over.
 - An adapter works only for accounts of its own mode: a simulated answer is never recorded
   for a real account, nor the other way round.
+- Campaign messages pass the dispatch checks of `campaigns.py` (D32) after the common ones:
+  a check about the whole campaign pauses it and leaves the message PENDING, quiet hours
+  defer the job without spending an attempt, and the budget is reserved last.
 """
 
 import hashlib
@@ -48,6 +51,7 @@ from app.integrations.whatsapp.base import (
     Unknown,
 )
 from app.services.imports import preview_version
+from app.workers import campaigns as dispatch
 from app.workers.imports import fail_job, run_commit, run_inspect, run_preview
 from app.workers.inbound import StatusNotMatched, WebhookProcessor
 from app.workers.templates import (
@@ -78,11 +82,21 @@ WRONG_MODE = "ACCOUNT_MODE"  # the account belongs to another messaging mode
 
 
 class Retry(Exception):
-    """A definite, transient failure: try the job again later."""
+    """A definite, transient failure: try the job again later, not before `after` seconds
+    when the provider said so."""
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, after: float | None = None) -> None:
         super().__init__(reason)
         self.reason = reason
+        self.after = after
+
+
+class Deferred(Exception):
+    """Not now and not a failure (quiet hours, D27): the job waits, its attempt unspent."""
+
+    def __init__(self, until: datetime) -> None:
+        super().__init__(until.isoformat())
+        self.until = until
 
 
 def backoff(attempts: int, jitter: Callable[[float], float]) -> float:
@@ -121,6 +135,7 @@ class OutboxWorker:
             "INSPECT_IMPORT": self._inspect_import,
             "PREVIEW_IMPORT": self._preview_import,
             "COMMIT_IMPORT": self._commit_import,
+            "RUN_CAMPAIGN": self._run_campaign,
         }
 
     # Claiming and finishing ---------------------------------------------------------
@@ -145,7 +160,7 @@ class OutboxWorker:
         ).rowcount
         return bool(changed == 1)
 
-    def _reschedule(self, job: Job, reason: str) -> None:
+    def _reschedule(self, job: Job, reason: str, after: float | None = None) -> None:
         with self._database.worker_transaction(job.tenant_id) as connection:
             if job.attempts >= MAX_ATTEMPTS:
                 if self._finish(connection, job, "FAILED", reason[:256]):
@@ -159,11 +174,27 @@ class OutboxWorker:
                     " WHERE id = :id AND state = 'LEASED' AND attempts = :attempts"
                 ),
                 {
-                    "delay": backoff(job.attempts, self._jitter),
+                    # A provider's hint is honoured, still within the cap (UAT-009).
+                    "delay": min(
+                        max(backoff(job.attempts, self._jitter), after or 0.0),
+                        MAX_DELAY_SECONDS,
+                    ),
                     "error": reason[:256],
                     "id": job.id,
                     "attempts": job.attempts,
                 },
+            )
+
+    def _defer(self, job: Job, until: datetime) -> None:
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            connection.execute(
+                text(
+                    "UPDATE app.outbox_jobs SET state = 'PENDING', lease_until = NULL,"
+                    " available_at = :until, attempts = attempts - 1,"
+                    " last_error = 'QUIET_HOURS', updated_at = now()"
+                    " WHERE id = :id AND state = 'LEASED' AND attempts = :attempts"
+                ),
+                {"until": until, "id": job.id, "attempts": job.attempts},
             )
 
     def run_once(self, limit: int = 10) -> int:
@@ -182,10 +213,32 @@ class OutboxWorker:
         try:
             handler(job)
         except Retry as exc:
-            self._reschedule(job, exc.reason)
+            self._reschedule(job, exc.reason, exc.after)
+        except Deferred as exc:
+            self._defer(job, exc.until)
         except Exception as exc:
             logger.exception("outbox job failed", extra={"job_id": str(job.id), "kind": job.kind})
             self._reschedule(job, type(exc).__name__)
+
+    # Campaigns ----------------------------------------------------------------------
+
+    def _run_campaign(self, job: Job) -> None:
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            campaign_id = connection.execute(
+                text("SELECT campaign_id FROM app.outbox_jobs WHERE id = :id"), {"id": job.id}
+            ).scalar_one()
+            dispatch.run_campaign(connection, job.tenant_id, campaign_id, job.id, self._clock())
+            self._finish(connection, job, "DONE")
+
+    @staticmethod
+    def _end_unsent(
+        connection: Connection, message_id: Any, campaign_id: Any, status: str, code: str
+    ) -> None:
+        """A message that ends without reaching the provider gives its money back."""
+        OutboxWorker._set_status(connection, message_id, status, code)
+        if campaign_id is not None:
+            dispatch.release(connection, message_id)
+            dispatch.settle(connection, campaign_id)
 
     # Account validation -------------------------------------------------------------
 
@@ -447,13 +500,15 @@ class OutboxWorker:
         prepared = self._prepare_send(job)
         if prepared is None:
             return
-        account, message, attempt_no = prepared
+        account, message, attempt_no, campaign_id = prepared
         result = (
             self._adapter.send_text(account, message)
             if isinstance(message, TextMessage)
             else self._adapter.send_template(account, message)
         )
         with self._database.worker_transaction(job.tenant_id) as connection:
+            if campaign_id is not None:
+                dispatch.lock_campaign(connection, campaign_id)  # the lock order of D32
             if isinstance(result, Accepted):
                 self._close_attempt(connection, message.message_id, attempt_no, "ACCEPTED", None)
                 # A status webhook may already have moved the message on (inbound.py).
@@ -478,18 +533,31 @@ class OutboxWorker:
                     self._set_status(connection, message.message_id, "PENDING", result.code, True)
                 else:
                     self._set_status(connection, message.message_id, "FAILED", result.code, True)
+                    if campaign_id is not None:
+                        dispatch.release(connection, UUID(message.message_id))
                     self._finish(connection, job, "DONE", result.reason[:256])
+            if campaign_id is not None:
+                dispatch.settle(connection, campaign_id)
         if isinstance(result, Rejected) and result.retryable and job.attempts < MAX_ATTEMPTS:
-            raise Retry(result.reason)
+            raise Retry(result.reason, result.retry_after)
 
-    def _prepare_send(self, job: Job) -> tuple[Account, OutboundMessage, int] | None:
+    def _prepare_send(self, job: Job) -> tuple[Account, OutboundMessage, int, UUID | None] | None:
         """Checks fresh records and commits the attempt. None when nothing may be sent."""
         with self._database.worker_transaction(job.tenant_id) as connection:
+            campaign_id = connection.execute(
+                text(
+                    "SELECT m.campaign_id FROM app.outbox_jobs j JOIN app.messages m"
+                    " ON m.tenant_id = j.tenant_id AND m.id = j.message_id WHERE j.id = :id"
+                ),
+                {"id": job.id},
+            ).scalar()
+            # The campaign before the message: pause and cancel take the same lock first.
+            campaign = dispatch.lock_campaign(connection, campaign_id) if campaign_id else None
             row = _row(
                 connection,
                 "SELECT m.id, m.status, m.payload, m.contact_id, m.account_id,"
                 " a.waba_id, a.phone_number_id, a.status AS account_status, a.mode,"
-                " c.phone_e164"
+                " c.phone_e164, c.archived_at"
                 " FROM app.outbox_jobs j"
                 " JOIN app.messages m ON m.tenant_id = j.tenant_id AND m.id = j.message_id"
                 " JOIN app.whatsapp_accounts a ON a.tenant_id = m.tenant_id AND a.id = m.account_id"
@@ -512,19 +580,29 @@ class OutboxWorker:
             if open_attempt is not None:
                 self._close_attempt(connection, message_id, open_attempt, "UNKNOWN", "LEASE")
                 self._set_status(connection, message_id, "UNKNOWN", "LEASE_EXPIRED")
+                if campaign_id is not None:
+                    dispatch.settle(connection, campaign_id)  # UNKNOWN keeps its reservation
                 self._finish(connection, job, "DONE", "lease expired after an attempt")
                 return None
             if row["mode"] != self._adapter.mode:
-                self._set_status(connection, message_id, "SKIPPED", WRONG_MODE)
+                self._end_unsent(connection, message_id, campaign_id, "SKIPPED", WRONG_MODE)
                 self._finish(connection, job, "DONE")
                 return None
-            if row["account_status"] != "CONNECTED":
+            if campaign is not None and campaign["status"] != "RUNNING":
+                # Paused, or cancelled before this job ran: a cancel's own job ends these.
+                if campaign["status"] == "CANCELLED":
+                    self._end_unsent(
+                        connection, message_id, campaign_id, "CANCELLED", "CAMPAIGN_CANCELLED"
+                    )
+                self._finish(connection, job, "DONE")
+                return None
+            if campaign is None and row["account_status"] != "CONNECTED":
                 self._set_status(
                     connection, message_id, "SKIPPED", f"ACCOUNT_{row['account_status']}"
                 )
                 self._finish(connection, job, "DONE")
                 return None
-            if not self._has_consent(connection, row["contact_id"]):
+            if campaign is None and not self._has_consent(connection, row["contact_id"]):
                 self._set_status(connection, message_id, "SKIPPED", "NO_CONSENT")
                 self._finish(connection, job, "DONE")
                 return None
@@ -538,13 +616,26 @@ class OutboxWorker:
             ).scalar()
             # An opt-out outlives the contact record; checked by keyed hash (ERD suppressions).
             if self._inbound.is_suppressed(connection, row["phone_e164"], user_id):
-                self._set_status(connection, message_id, "SKIPPED", "SUPPRESSED")
+                self._end_unsent(connection, message_id, campaign_id, "SKIPPED", "SUPPRESSED")
                 self._finish(connection, job, "DONE")
                 return None
             if not (row["phone_e164"] or user_id):
-                self._set_status(connection, message_id, "SKIPPED", "NO_RECIPIENT")
+                self._end_unsent(connection, message_id, campaign_id, "SKIPPED", "NO_RECIPIENT")
                 self._finish(connection, job, "DONE")
                 return None
+            if campaign is not None:
+                verdict = dispatch.check(
+                    connection, job.tenant_id, campaign, row, self._adapter.mode, self._clock()
+                )
+                if isinstance(verdict, dispatch.Defer):
+                    raise Deferred(verdict.until)  # nothing written yet; rolled back
+                if isinstance(verdict, dispatch.Skip):
+                    self._end_unsent(connection, message_id, campaign_id, "SKIPPED", verdict.code)
+                    self._finish(connection, job, "DONE")
+                    return None
+                if isinstance(verdict, dispatch.Hold):
+                    self._finish(connection, job, "DONE")  # pending until resumed
+                    return None
             attempt_no = int(
                 connection.execute(
                     text(
@@ -583,7 +674,7 @@ class OutboxWorker:
                     components=list(payload.get("components", [])),
                 )
             account = Account(row["waba_id"], row["phone_number_id"], row["account_status"])
-        return account, message, attempt_no
+        return account, message, attempt_no, campaign_id
 
     @staticmethod
     def _has_consent(connection: Connection, contact_id: UUID) -> bool:
