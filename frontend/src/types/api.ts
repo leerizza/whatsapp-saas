@@ -957,7 +957,7 @@ export interface paths {
         };
         /**
          * List conversations
-         * @description Tenant-scoped operation; authorization and validation required.
+         * @description Latest inbound message first. `q` searches the contact's name, never the number (D34).
          */
         get: operations["list_conversations"];
         put?: never;
@@ -975,7 +975,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get conversation
+         * @description One conversation with its contact name and service window, computed on the server clock (D34, D35).
+         */
+        get: operations["get_conversation"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1003,7 +1007,7 @@ export interface paths {
         put?: never;
         /**
          * Reply message
-         * @description Enforce service window and consent/purpose before dispatch; no free-form outside window.
+         * @description Enforce service window and consent/purpose before dispatch; no free-form outside window. 202 means the reply is recorded and queued, not sent. Refusals (422): WINDOW_CLOSED, CONTACT_SUPPRESSED, NO_CONSENT_FOR_PURPOSE, TEMPLATE_NOT_APPROVED, PURPOSE_CATEGORY_MISMATCH, MISSING_VARIABLE, ACCOUNT_NOT_CONNECTED, BUDGET_LIMIT_MISSING, RATE_MISSING, BUDGET_EXCEEDED (D34 to D36). The worker repeats the checks at dispatch; a reply that can no longer be sent ends SKIPPED with the same code.
          */
         post: operations["reply_message"];
         delete?: never;
@@ -1019,7 +1023,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List notes
+         * @description Internal notes, oldest first. Notes are never sent (D34, D39).
+         */
+        get: operations["list_notes"];
         put?: never;
         /**
          * Create note
@@ -1656,7 +1664,7 @@ export interface components {
             /** @enum {string} */
             direction: "INBOUND" | "OUTBOUND";
             /** @enum {string} */
-            status: "PENDING" | "QUEUED" | "ACCEPTED" | "SENT" | "DELIVERED" | "READ" | "FAILED" | "SKIPPED" | "CANCELLED" | "UNKNOWN";
+            status: "PENDING" | "QUEUED" | "ACCEPTED" | "SENT" | "DELIVERED" | "READ" | "FAILED" | "SKIPPED" | "CANCELLED" | "UNKNOWN" | "RECEIVED";
             provider_message_id?: string | null;
             body?: string | null;
             /** Format: date-time */
@@ -1683,8 +1691,20 @@ export interface components {
             unread_count: number;
             /** Format: uuid */
             assigned_user_id?: string | null;
+            /** @description The contact's name. Never a phone number (D34). */
+            contact_name?: string | null;
+            tags?: string[];
+            /** Format: date-time */
+            last_message_at?: string | null;
+            /** @description Whether free text may be sent now, on the server clock (D35). */
+            window_open?: boolean;
         };
         ConversationPatch: {
+            /**
+             * @description Marks every inbound message so far as read, for everyone in the workspace (D39).
+             * @enum {boolean}
+             */
+            read?: true;
             /** @enum {string} */
             status?: "OPEN" | "RESOLVED";
             /** Format: uuid */
@@ -1706,6 +1726,20 @@ export interface components {
             };
             /** @enum {string} */
             purpose: "APPOINTMENT" | "ORDER_UPDATE" | "CUSTOMER_CARE" | "CONSENTED_MARKETING";
+        };
+        Note: {
+            /** Format: uuid */
+            id: string;
+            body: string;
+            /** Format: uuid */
+            author_user_id: string;
+            author_name?: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        NotePage: {
+            items: components["schemas"]["Note"][];
+            next_cursor: string | null;
         };
         NoteInput: {
             body: string;
@@ -7891,6 +7925,11 @@ export interface operations {
                 cursor?: string;
                 limit?: number;
                 q?: string;
+                status?: "OPEN" | "RESOLVED";
+                /** @description me (assigned to the caller), none (unassigned) or anyone (the default). */
+                assigned?: "me" | "none" | "anyone";
+                /** @description true lists only conversations with inbound messages after the read mark. */
+                unread?: boolean;
             };
             header: {
                 "X-Workspace-ID": components["parameters"]["Workspace"];
@@ -7907,6 +7946,102 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationPage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict or stale revision */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get_conversation: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Workspace-ID": components["parameters"]["Workspace"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
                 };
             };
             /** @description Invalid request */
@@ -8207,6 +8342,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Message"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict or stale revision */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    list_notes: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header: {
+                "X-Workspace-ID": components["parameters"]["Workspace"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotePage"];
                 };
             };
             /** @description Invalid request */

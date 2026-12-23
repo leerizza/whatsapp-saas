@@ -42,6 +42,7 @@ SPRINT_3_TABLES = (
     "campaign_recipients",
     "usage_records",
 )
+SPRINT_4_TABLES = ("conversation_notes",)
 # 0004 changes grants and one check on a table 0003 created; it creates no table.
 # 0005 adds and moves columns on those tables; it creates none either.
 TRIGGER_FUNCTIONS = {"keep_last_owner", "reject_future_consent", "reject_overlapping_rate"}
@@ -71,6 +72,7 @@ def test_every_table_has_forced_rls_and_a_policy(upgrade_sql: str) -> None:
         *MESSAGING_TABLES,
         *SPRINT_2_TABLES,
         *SPRINT_3_TABLES,
+        *SPRINT_4_TABLES,
     }
     for table in tables:
         assert f"ALTER TABLE app.{table} ENABLE ROW LEVEL SECURITY" in upgrade_sql

@@ -1,6 +1,6 @@
 # Sprint 4 plan: reporting and inbox
 
-Status: **APPROVED**, 23 December 2026 (owner: "setuju semua rekomendasi, lanjut bangun 4.1"). D34 to D39 are recorded in `DECISIONS.md`. Slice 4.1 is built on `feat/sprint-4-analytics`.
+Status: **APPROVED**, 23 December 2026 (owner: "setuju semua rekomendasi, lanjut bangun 4.1"). D34 to D39 are recorded in `DECISIONS.md`. Slice 4.1 merged in PR #40; slice 4.2 is built on `feat/sprint-4-inbox`.
 
 Roadmap row 4: dashboard, status analytics, export, inbox, service-window rule. Exit evidence: UAT-018, UAT-022 and UAT-026.
 

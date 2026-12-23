@@ -11,6 +11,7 @@ from app.services.analytics import AnalyticsService
 from app.services.campaigns import CampaignService
 from app.services.contacts import ContactService
 from app.services.imports import ImportService
+from app.services.inbox import InboxService
 from app.services.templates import TemplateService
 from app.services.workspaces import WorkspaceService
 
@@ -72,6 +73,11 @@ def get_analytics_service(request: Request) -> AnalyticsService:
     return service
 
 
+def get_inbox_service(request: Request) -> InboxService:
+    service: InboxService = request.app.state.inbox
+    return service
+
+
 def get_campaign_service(request: Request) -> CampaignService:
     service: CampaignService = request.app.state.campaigns
     return service
@@ -92,6 +98,7 @@ Templates = Annotated[TemplateService, Depends(get_template_service)]
 Imports = Annotated[ImportService, Depends(get_import_service)]
 Campaigns = Annotated[CampaignService, Depends(get_campaign_service)]
 Analytics = Annotated[AnalyticsService, Depends(get_analytics_service)]
+Inbox = Annotated[InboxService, Depends(get_inbox_service)]
 IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)]
 """The revision a read returned. An edit that carries a stale one changes nothing (D18)."""
 IfMatch = Annotated[str, Header(alias="If-Match", min_length=1, max_length=128)]
