@@ -9,6 +9,7 @@ import {
   Plug,
   Settings,
   Sun,
+  UserCog,
   Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -40,7 +41,7 @@ import { applyTheme, currentTheme } from '../lib/theme';
 
 /**
  * Only pages that exist are listed (roadmap section 4). Ringkasan, Kotak Masuk, Kampanye,
- * Otomatisasi, Analitik and Pengguna dan Hak Akses join when their sprint delivers them;
+ * Otomatisasi and Analitik join when their sprint delivers them;
  * Penagihan stays out until Phase 2. Hiding a link is convenience: the API checks access.
  */
 const GROUPS: { label: string; links: [to: string, text: string, icon: LucideIcon][] }[] = [
@@ -55,10 +56,13 @@ const GROUPS: { label: string; links: [to: string, text: string, icon: LucideIco
     label: 'Administrasi',
     links: [
       ['/integrations', 'Integrasi', Plug],
+      ['/settings/members', 'Pengguna dan Hak Akses', UserCog],
       ['/settings', 'Pengaturan', Settings],
     ],
   },
 ];
+
+const ALL_LINKS = GROUPS.flatMap((group) => group.links.map(([to]) => to));
 
 // The product name is still an open decision (DECISIONS.md); this is the current app title.
 
@@ -75,6 +79,8 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
               <li key={to}>
                 <NavLink
                   to={to}
+                  // Pengaturan is not current on its own child page, Pengguna dan Hak Akses.
+                  end={ALL_LINKS.some((other) => other !== to && other.startsWith(`${to}/`))}
                   onClick={onNavigate}
                   className="flex items-center gap-2 rounded-sm px-3 py-2 hover:bg-page aria-[current=page]:bg-page aria-[current=page]:font-semibold aria-[current=page]:text-accent"
                 >

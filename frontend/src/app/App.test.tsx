@@ -158,7 +158,7 @@ test('repeating a failed invite reuses its idempotency key', async () => {
   localStorage.setItem('workspace-id', ID);
   const failure = { code: 'SERVICE_UNAVAILABLE', message: '', correlation_id: 'ref-1' };
   routes[`POST /api/v1/workspaces/${ID}/members`] = () => [503, failure];
-  const { container } = open('/settings');
+  const { container } = open('/settings/members');
   const email = await screen.findByLabelText('Email anggota');
   await screen.findByText('budi@example.com');
   await expectAccessible(container);
@@ -183,7 +183,7 @@ test('revoking a member asks for confirmation first', async () => {
   localStorage.setItem('workspace-id', ID);
   const path = `PATCH /api/v1/workspaces/${ID}/members/${ID}`;
   routes[path] = () => [409, { code: 'LAST_OWNER', message: '', correlation_id: 'ref-2' }];
-  open('/settings');
+  open('/settings/members');
   await userEvent.click(
     await screen.findByRole('button', { name: 'Cabut akses budi@example.com' }),
   );
@@ -200,6 +200,32 @@ test('only owners see workspace management', async () => {
   expect(within(card).getByText(/Peran Anda: Pengamat/)).toBeVisible();
   expect(screen.queryByText('Anggota')).not.toBeInTheDocument();
   expect(requests.some((request) => request.url.endsWith('/members'))).toBe(false);
+});
+
+test('members live on their own page, which explains every role', async () => {
+  localStorage.setItem('workspace-id', ID);
+  const { container } = open('/settings/members');
+  expect(await screen.findByRole('heading', { name: 'Pengguna dan Hak Akses' })).toBeVisible();
+  expect(await screen.findByText('budi@example.com')).toBeVisible();
+  expect(screen.getByLabelText('Email anggota')).toBeVisible();
+  const roles = screen.getByRole('table', { name: 'Apa yang dapat dilakukan tiap peran' });
+  expect(within(roles).getAllByRole('row')).toHaveLength(5);
+  await expectAccessible(container);
+  // The settings page keeps only the workspace profile.
+  const nav = screen.getByRole('navigation', { name: 'Menu utama' });
+  await userEvent.click(within(nav).getByRole('link', { name: 'Pengaturan' }));
+  expect(await screen.findByDisplayValue('Bersih Jaya')).toBeVisible();
+  expect(screen.queryByLabelText('Email anggota')).not.toBeInTheDocument();
+});
+
+test('a non-owner sees the roles but not the members', async () => {
+  localStorage.setItem('workspace-id', ID);
+  routes[`GET /api/v1/workspaces/${ID}`] = () => [200, { ...workspace, role: 'ADMIN' }];
+  open('/settings/members');
+  expect(await screen.findByText(/Hanya pemilik yang dapat mengelola pengguna/)).toBeVisible();
+  expect(screen.getByRole('table', { name: 'Apa yang dapat dilakukan tiap peran' })).toBeVisible();
+  expect(screen.queryByLabelText('Email anggota')).not.toBeInTheDocument();
+  expect(requests.some((request) => request.url.includes('/members'))).toBe(false);
 });
 
 test('the header switches workspace and keeps the page', async () => {
@@ -253,11 +279,20 @@ test('the navigation lists only pages that exist, in two groups', async () => {
     within(nav)
       .getAllByRole('link')
       .map((link) => link.textContent),
-  ).toEqual(['Kontak', 'Template Pesan', 'Integrasi', 'Pengaturan']);
+  ).toEqual(['Kontak', 'Template Pesan', 'Integrasi', 'Pengguna dan Hak Akses', 'Pengaturan']);
   expect(within(nav).getByRole('link', { name: 'Pengaturan' })).toHaveAttribute(
     'aria-current',
     'page',
   );
+  // On the child page only the child is current.
+  await userEvent.click(within(nav).getByRole('link', { name: 'Pengguna dan Hak Akses' }));
+  await waitFor(() => {
+    expect(within(nav).getByRole('link', { name: 'Pengguna dan Hak Akses' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+  });
+  expect(within(nav).getByRole('link', { name: 'Pengaturan' })).not.toHaveAttribute('aria-current');
 });
 
 /** Row actions other than the main one sit behind the row's "…" menu (roadmap 2b.4). */

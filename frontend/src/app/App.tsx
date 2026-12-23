@@ -9,6 +9,7 @@ import { ContactsPage } from '../features/contacts/ContactsPage';
 import { ImportPage } from '../features/contacts/ImportPage';
 import { IntegrationsPage } from '../features/integrations/IntegrationsPage';
 import { TemplatesPage } from '../features/templates/TemplatesPage';
+import { MembersPage } from '../features/workspaces/MembersPage';
 import { SettingsPage } from '../features/workspaces/SettingsPage';
 import { WorkspacesPage } from '../features/workspaces/WorkspacesPage';
 import { AppLayout } from '../layouts/AppLayout';
@@ -50,6 +51,7 @@ export function App() {
         <Route path="/templates" element={<TemplatesPage />} />
         <Route path="/integrations" element={<IntegrationsPage />} />
         <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/settings/members" element={<MembersPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/workspaces" replace />} />
     </Routes>

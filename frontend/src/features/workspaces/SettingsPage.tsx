@@ -2,8 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { Card, Status } from '../../components/ui';
 import { api, messageOf, unwrap, type Schemas } from '../../lib/api';
-import { Invitations } from './Invitations';
-import { Members } from './Members';
 import { inWorkspace, ROLE_NAMES, selectedWorkspace, workspaceQuery } from './queries';
 import { WorkspaceForm } from './WorkspaceForm';
 import { Loading } from '../../components/states';
@@ -57,7 +55,12 @@ function Settings({ id }: { id: string }) {
     return (
       <Card title={name}>
         <p>
-          Peran Anda: {ROLE_NAMES[role]}. Hanya pemilik yang dapat mengubah workspace dan anggota.
+          Peran Anda: {ROLE_NAMES[role]}. Hanya pemilik yang dapat mengubah profil workspace.
+          Pengguna dikelola di{' '}
+          <Link className="text-accent underline" to="/settings/members">
+            Pengguna dan Hak Akses
+          </Link>
+          .
         </p>
       </Card>
     );
@@ -75,8 +78,6 @@ function Settings({ id }: { id: string }) {
           onSubmit={update.mutate}
         />
       </Card>
-      <Members workspaceId={id} />
-      <Invitations workspaceId={id} />
     </>
   );
 }

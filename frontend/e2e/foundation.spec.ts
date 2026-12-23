@@ -86,9 +86,12 @@ test('invite, accept and revoke a member', async ({ page, browser }) => {
   const name = `Toko ${randomUUID().slice(0, 6)}`;
   await register(page, newEmail('owner'));
   await createWorkspace(page, name);
+  await page.getByRole('link', { name: 'Pengguna dan Hak Akses' }).click();
+  await expect(page.getByRole('heading', { name: 'Pengguna dan Hak Akses' })).toBeVisible();
   await page.getByLabel('Email anggota').fill(memberEmail);
   await page.getByRole('button', { name: 'Undang' }).click();
   await expect(page.getByText('Undangan dibuat.')).toBeVisible();
+  await checkLayout(page);
 
   const member = await (await browser.newContext()).newPage();
   await register(member, memberEmail);
