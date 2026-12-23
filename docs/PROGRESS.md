@@ -737,5 +737,15 @@ An earlier integration run showed extra errors in the accounts and contacts test
 
 Not done (plan section 5, steps 3 to 5): the Kapso account and API key, the read-only health check through Kapso (needs its own approval), and the one typed-approval send.
 
+### Fix: compose did not pass META_TEST_PROVIDER (D25): 23 December 2026 (macOS)
+Found when the owner switched to the Kapso sandbox. `compose.yaml` lists each variable by name, and PR #31 did not add `META_TEST_PROVIDER`. The API and worker containers therefore ran META_TEST with the default provider `META`, holding the Kapso key. A validation would have sent that key to `graph.facebook.com`.
+
+**No request was made.** `app.outbox_jobs` had no job created in the 30 minutes before the fix. Containers were recreated at once with the line added: `printenv` showed `META_TEST / KAPSO` in both, and the worker's configured host was `https://api.kapso.ai/meta/whatsapp`.
+
+| Check | Command | Result |
+|---|---|---|
+| New guard | `pytest tests/unit/test_settings.py -k compose`: every `META_*`, `MESSAGING_*` and the suppression key must appear in `compose.yaml` | PASS with the fix; FAILS with the old `compose.yaml` (`['META_TEST_PROVIDER']`) |
+| Lint, types, contract | `make check` | PASS |
+
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

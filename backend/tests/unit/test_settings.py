@@ -124,3 +124,22 @@ def test_kapso_is_a_meta_test_provider_only() -> None:
         Settings.model_validate({**BASE, "meta_test_provider": "KAPSO"})
     with pytest.raises(ValidationError):
         Settings.model_validate({**META_TEST, "meta_test_provider": "https://example.com"})
+
+
+def test_compose_passes_every_messaging_setting_to_the_containers() -> None:
+    """compose.yaml lists each variable by name, so a new setting left out of it silently
+    falls back to its default inside the containers. META_TEST_PROVIDER was missed once:
+    the containers then sent the Kapso key's requests to Meta's host (D25)."""
+    from pathlib import Path
+
+    compose = Path(__file__).resolve().parents[3] / "compose.yaml"
+    if not compose.exists():
+        pytest.skip("compose.yaml is not part of this checkout")
+    content = compose.read_text()
+    names = [
+        name.upper()
+        for name in Settings.model_fields
+        if name.startswith(("meta_", "messaging_")) or name == "suppression_hash_key"
+    ]
+    missing = [name for name in names if f"{name}:" not in content]
+    assert missing == []
