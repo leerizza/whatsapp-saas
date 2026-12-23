@@ -53,6 +53,13 @@ class RowError(Model):
     safe_detail: str | None = None
 
 
+class Worksheet(Model):
+    """A worksheet of the uploaded file and its header names. `name` is None for a CSV."""
+
+    name: str | None
+    columns: list[str]
+
+
 class ImportJob(Model):
     id: UUID
     state: ImportState
@@ -61,3 +68,5 @@ class ImportJob(Model):
     errors: list[RowError]
     created_at: datetime
     committed_at: datetime | None
+    # Null until the worker has read the header rows (INSPECT_IMPORT, migration 0006).
+    worksheets: list[Worksheet] | None = None

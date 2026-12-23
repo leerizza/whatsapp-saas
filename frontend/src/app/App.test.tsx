@@ -5,6 +5,7 @@ import axe from 'axe-core';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { Schemas } from '../lib/api';
+import { guessMapping } from '../features/contacts/ImportPage';
 import { App } from './App';
 import { SessionProvider } from './SessionProvider';
 
@@ -609,4 +610,184 @@ test('an unknown outcome tells the user to sync, also on a restricted account', 
   await userEvent.click(await screen.findByRole('button', { name: 'Kirim ke penyedia' }));
   await userEvent.click(screen.getByRole('button', { name: 'Kirim' }));
   expect(await screen.findByText(/Selaraskan template dahulu/)).toBeVisible();
+});
+
+// Contact import (2b.6) -------------------------------------------------------------------
+
+const JOB = '6f1c5f0e-3f55-4c36-9d4c-0d7d6f7f1a09';
+const importJob = (changes: Partial<Schemas['ImportJob']> = {}): Schemas['ImportJob'] => ({
+  id: JOB,
+  state: 'UPLOADED',
+  preview_version: null,
+  counts: {},
+  errors: [],
+  created_at: '2026-12-23T03:00:00Z',
+  committed_at: null,
+  worksheets: [{ name: null, columns: ['Nama Pelanggan', 'No HP', 'Kategori'] }],
+  ...changes,
+});
+
+function withImport(job: Schemas['ImportJob']) {
+  localStorage.setItem('workspace-id', ID);
+  routes[`GET /api/v1/contacts/import/${JOB}`] = () => [200, job];
+}
+
+test('guessMapping matches common header names and leaves the rest unused', () => {
+  expect(guessMapping(['Nama Pelanggan', 'No. HP', 'E-mail', 'Catatan'])).toEqual({
+    full_name: 'Nama Pelanggan',
+    phone_number: 'No. HP',
+    email: 'E-mail',
+  });
+  expect(guessMapping(['Kolom A'])).toEqual({});
+});
+
+test('the import starts with an upload and says that importing records no consent', async () => {
+  localStorage.setItem('workspace-id', ID);
+  routes['POST /api/v1/contacts/import'] = () => [201, importJob({ worksheets: null })];
+  routes[`GET /api/v1/contacts/import/${JOB}`] = () => [200, importJob()];
+  const { container } = open('/contacts/import');
+  const upload = await screen.findByRole('button', { name: 'Unggah' });
+  expect(screen.getByText(/Impor tidak mencatat persetujuan/)).toBeVisible();
+  expect(upload).toBeDisabled();
+  await expectAccessible(container);
+
+  const file = new File(['Nama Pelanggan,No HP\nOrang Sintetis,+628120000001'], 'kontak.csv', {
+    type: 'text/csv',
+  });
+  await userEvent.upload(screen.getByLabelText('Berkas kontak'), file);
+  await userEvent.click(upload);
+  const sent = requests.find((request) => request.method === 'POST');
+  expect(sent?.headers.get('Idempotency-Key')).toBeTruthy();
+  expect(sent?.headers.get('Content-Type')).toMatch(/^multipart\/form-data/);
+  // The page moves on to the mapping once the worker has read the columns.
+  expect(await screen.findByLabelText('Nama lengkap (wajib)')).toHaveValue('Nama Pelanggan');
+});
+
+test('a file over 10 MB is refused before it is sent', async () => {
+  localStorage.setItem('workspace-id', ID);
+  open('/contacts/import');
+  const big = new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'besar.csv', { type: 'text/csv' });
+  await userEvent.upload(await screen.findByLabelText('Berkas kontak'), big);
+  expect(screen.getByText(/lebih besar dari 10 MB/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Unggah' })).toBeDisabled();
+});
+
+test('the mapping guesses columns, offers worksheets and sends the chosen region', async () => {
+  withImport(
+    importJob({
+      worksheets: [
+        { name: 'Pelanggan', columns: ['Nama', 'Telepon'] },
+        { name: 'Kosong', columns: [] },
+        { name: 'Cabang', columns: ['Nama Lengkap', 'HP', 'Label'] },
+      ],
+    }),
+  );
+  let body: unknown;
+  routes[`POST /api/v1/contacts/import/${JOB}/preview`] = (request) => {
+    void request.json().then((value: unknown) => (body = value));
+    return [202, importJob({ state: 'PROCESSING' })];
+  };
+  const { container } = open(`/contacts/import?job=${JOB}`);
+  const sheet = await screen.findByLabelText('Worksheet');
+  // A worksheet without a header is not offered.
+  expect(within(sheet).queryByText('Kosong')).toBeNull();
+  expect(screen.getByLabelText('Nomor WhatsApp (wajib)')).toHaveValue('Telepon');
+  await expectAccessible(container);
+
+  await userEvent.selectOptions(sheet, 'Cabang');
+  expect(screen.getByLabelText('Nama lengkap (wajib)')).toHaveValue('Nama Lengkap');
+  expect(screen.getByLabelText('Label')).toHaveValue('Label');
+  await userEvent.selectOptions(screen.getByLabelText('Kode negara bawaan'), 'MY');
+  await userEvent.click(screen.getByRole('button', { name: 'Lihat pratinjau' }));
+  await waitFor(() => {
+    expect(body).toEqual({
+      worksheet: 'Cabang',
+      mapping: { full_name: 'Nama Lengkap', phone_number: 'HP', tags: 'Label' },
+      default_region: 'MY',
+    });
+  });
+});
+
+test('a required field without a column is named and nothing is sent', async () => {
+  withImport(importJob({ worksheets: [{ name: null, columns: ['Kolom A', 'Kolom B'] }] }));
+  open(`/contacts/import?job=${JOB}`);
+  await userEvent.click(await screen.findByRole('button', { name: 'Lihat pratinjau' }));
+  expect(screen.getAllByText('Pilih kolomnya.')).toHaveLength(2);
+  expect(requests.some((request) => request.method === 'POST')).toBe(false);
+});
+
+test('a refused mapping explains the unknown column', async () => {
+  withImport(importJob());
+  routes[`POST /api/v1/contacts/import/${JOB}/preview`] = () => [
+    422,
+    {
+      code: 'UNKNOWN_COLUMN',
+      message: 'These fields name a column the file does not have.',
+      correlation_id: 'c-1',
+    },
+  ];
+  open(`/contacts/import?job=${JOB}`);
+  await userEvent.click(await screen.findByRole('button', { name: 'Lihat pratinjau' }));
+  expect(await screen.findByText(/tidak ada di berkas/)).toBeVisible();
+});
+
+test('the preview shows counts and row problems, then commits the bound version', async () => {
+  withImport(
+    importJob({
+      state: 'PREVIEWED',
+      preview_version: 'v1',
+      counts: {
+        rows: 4,
+        valid: 3,
+        invalid: 1,
+        duplicate_in_file: 0,
+        new: 2,
+        updated: 1,
+        conflict: 0,
+      },
+      errors: [{ row_number: 3, field: 'phone_number', error_code: 'PHONE_INVALID' }],
+    }),
+  );
+  let body: unknown;
+  routes[`POST /api/v1/contacts/import/${JOB}/commit`] = (request) => {
+    void request.json().then((value: unknown) => (body = value));
+    return [
+      202,
+      importJob({
+        state: 'COMMITTED',
+        counts: { inserted: 2, updated: 1, invalid: 1, conflict: 0 },
+        committed_at: '2026-12-23T03:05:00Z',
+      }),
+    ];
+  };
+  const { container } = open(`/contacts/import?job=${JOB}`);
+  const table = await screen.findByRole('table', { name: /tidak diimpor/ });
+  expect(within(table).getByText('Nomor tidak valid.')).toBeVisible();
+  expect(within(table).getByText('Nomor WhatsApp')).toBeVisible();
+  expect(screen.getByText('Kontak baru').nextSibling).toHaveTextContent('2');
+  expect(screen.getByText(/persetujuannya tidak berubah/)).toBeVisible();
+  await expectAccessible(container);
+
+  await userEvent.click(screen.getByRole('button', { name: 'Impor 3 kontak' }));
+  expect(await screen.findByText('Impor selesai.')).toBeVisible();
+  expect(body).toEqual({ preview_version: 'v1' });
+  expect(screen.getByRole('link', { name: 'Lihat kontak' })).toHaveAttribute('href', '/contacts');
+});
+
+test('a file the worker could not read sends the person back to upload', async () => {
+  withImport(
+    importJob({ state: 'FAILED', worksheets: null, counts: { error: 'FILE_HAS_NO_HEADER' } }),
+  );
+  open(`/contacts/import?job=${JOB}`);
+  expect(await screen.findByText(/Baris pertama berkas harus berisi nama kolom/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Unggah berkas lain' }));
+  expect(await screen.findByLabelText('Berkas kontak')).toBeVisible();
+});
+
+test('only owners and admins can import', async () => {
+  localStorage.setItem('workspace-id', ID);
+  routes[`GET /api/v1/workspaces/${ID}`] = () => [200, { ...workspace, role: 'OPERATOR' }];
+  open('/contacts/import');
+  expect(await screen.findByText(/Hanya pemilik dan admin yang dapat/)).toBeVisible();
+  expect(screen.queryByLabelText('Berkas kontak')).toBeNull();
 });

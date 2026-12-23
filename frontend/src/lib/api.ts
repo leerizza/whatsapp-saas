@@ -50,6 +50,15 @@ const MESSAGES: Record<string, string> = {
     'Penyedia belum memastikan pengajuan terakhir. Selaraskan template dahulu, lalu coba lagi.',
   PROVIDER_VERSION_LOCKED:
     'Penyedia belum menerima perubahan karena template ini sedang ditinjau atau dinonaktifkan. Selaraskan untuk melihat status terbarunya.',
+  FILE_EMPTY: 'Berkas kosong. Pilih berkas yang berisi kontak.',
+  FILE_TOO_LARGE: 'Berkas lebih besar dari 10 MB.',
+  UPLOAD_EXISTS: 'Berkas yang sama sudah diunggah. Buka impor sebelumnya atau ubah berkasnya.',
+  STORAGE_UNAVAILABLE: 'Penyimpanan berkas sedang tidak tersedia. Coba lagi nanti.',
+  IMPORT_BUSY: 'Impor ini sedang diproses. Tunggu sampai selesai.',
+  IMPORT_COMMITTED: 'Impor ini sudah disimpan dan tidak dapat diubah.',
+  PREVIEW_STALE: 'Pratinjau sudah tidak berlaku. Minta pratinjau baru sebelum mengimpor.',
+  UNKNOWN_COLUMN: 'Ada kolom yang dipilih tetapi tidak ada di berkas. Periksa pemetaan kolom.',
+  WORKSHEET_NOT_FOUND: 'Worksheet yang dipilih tidak ada di berkas.',
   IDEMPOTENCY_CONFLICT: 'Permintaan ini bentrok dengan permintaan sebelumnya. Muat ulang halaman.',
 };
 

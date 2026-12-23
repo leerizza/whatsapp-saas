@@ -429,3 +429,60 @@ def test_role_matrix_for_import_endpoints(
                 "SELECT count(*) FROM app.import_jobs WHERE tenant_id = %s", (workspace,)
             ).fetchone()
             assert after == before, (operation_id, role)
+
+
+# Inspection (migration 0006) ------------------------------------------------------------
+
+
+def test_an_upload_is_inspected_and_offers_its_columns(
+    api: Api, workspace: str, worker: OutboxWorker
+) -> None:
+    job = upload(api, workspace, csv_file("Nama,Telepon,Label", "Siti Sintetis,+628120000001,"))
+    assert job["state"] == "UPLOADED" and job["worksheets"] is None
+    drain(worker)
+    read = api.call("get_import", "owner", workspace=workspace, path={"id": job["id"]}).json()
+    assert read["state"] == "UPLOADED"
+    assert read["worksheets"] == [{"name": None, "columns": ["Nama", "Telepon", "Label"]}]
+    assert "Siti" not in str(read)  # header names only, never a cell value
+
+
+def test_a_mapping_to_a_missing_column_is_refused_once_the_columns_are_known(
+    api: Api, workspace: str, worker: OutboxWorker
+) -> None:
+    job = upload(api, workspace, csv_file("Nama Lengkap,HP", "Siti Sintetis,+628120000001"))
+    drain(worker)
+    response = api.call(
+        "preview_import",
+        "owner",
+        workspace=workspace,
+        path={"id": job["id"]},
+        json=MAPPING,
+        key=f"p-{uuid4()}",
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "UNKNOWN_COLUMN"
+    good = {"mapping": {"full_name": "Nama Lengkap", "phone_number": "HP"}, "default_region": "ID"}
+    previewed = preview(api, workspace, job["id"], worker, **good)
+    assert previewed["state"] == "PREVIEWED" and previewed["counts"]["new"] == 1
+
+
+def test_the_worker_fails_a_preview_that_names_a_missing_column(
+    api: Api, workspace: str, worker: OutboxWorker
+) -> None:
+    """Before the columns are known the API cannot check; the worker then refuses rather
+    than reporting every row as missing a name."""
+    job = upload(api, workspace, csv_file("Nama Lengkap,HP", "Siti Sintetis,+628120000001"))
+    previewed = preview(api, workspace, job["id"], worker)  # previewed before inspection
+    assert previewed["state"] == "FAILED"
+    assert previewed["counts"] == {"error": "UNKNOWN_COLUMN"}
+    assert previewed["worksheets"] == [{"name": None, "columns": ["Nama Lengkap", "HP"]}]
+
+
+def test_an_unreadable_upload_fails_at_inspection(
+    api: Api, workspace: str, worker: OutboxWorker
+) -> None:
+    job = upload(api, workspace, {"file": ("kontak.csv", b",,\nSiti,0812", "text/csv")})
+    drain(worker)
+    read = api.call("get_import", "owner", workspace=workspace, path={"id": job["id"]}).json()
+    assert read["state"] == "FAILED" and read["counts"] == {"error": "FILE_HAS_NO_HEADER"}
+    assert read["worksheets"] is None and "Siti" not in str(read)

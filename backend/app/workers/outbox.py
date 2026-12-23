@@ -48,7 +48,7 @@ from app.integrations.whatsapp.base import (
     Unknown,
 )
 from app.services.imports import preview_version
-from app.workers.imports import fail_job, run_commit, run_preview
+from app.workers.imports import fail_job, run_commit, run_inspect, run_preview
 from app.workers.inbound import StatusNotMatched, WebhookProcessor
 from app.workers.templates import (
     abandon_submission,
@@ -118,6 +118,7 @@ class OutboxWorker:
             "PROCESS_WEBHOOK": self._process_webhook,
             "SUBMIT_TEMPLATE": self._submit_template,
             "SYNC_TEMPLATES": self._sync_templates,
+            "INSPECT_IMPORT": self._inspect_import,
             "PREVIEW_IMPORT": self._preview_import,
             "COMMIT_IMPORT": self._commit_import,
         }
@@ -382,6 +383,40 @@ class OutboxWorker:
             fail_job(connection, row["id"], reason)
             self._finish(connection, job, "DONE", reason)
         return None
+
+    def _inspect_import(self, job: Job) -> None:
+        """Reads the header rows after an upload. The columns only describe the file, which
+        never changes, so this runs whatever the import's state."""
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            row = _row(
+                connection,
+                "SELECT i.id, i.object_key, i.file_sha256, i.state, i.sheets"
+                " FROM app.outbox_jobs j"
+                " JOIN app.import_jobs i ON i.tenant_id = j.tenant_id AND i.id = j.import_job_id"
+                " WHERE j.id = :id",
+                id=job.id,
+            )
+            if row is None or row["sheets"] is not None:
+                self._finish(connection, job, "DONE", None if row is None else "already read")
+                return
+        content = b""
+        reason: str | None = None
+        if self._storage is None:
+            reason = "STORAGE_UNAVAILABLE"
+        else:
+            try:
+                content = self._storage.get(row["object_key"])
+            except StorageUnavailable:
+                reason = "STORAGE_UNAVAILABLE"
+        if reason is None and hashlib.sha256(content).hexdigest() != row["file_sha256"]:
+            reason = "FILE_CHANGED"
+        with self._database.worker_transaction(job.tenant_id) as connection:
+            if reason is None:
+                run_inspect(connection, row, content)
+            elif row["state"] == "UPLOADED":
+                # Nothing can be mapped without the columns; the person uploads again.
+                fail_job(connection, row["id"], reason)
+            self._finish(connection, job, "DONE", reason)
 
     def _preview_import(self, job: Job) -> None:
         row = self._import_job(job)

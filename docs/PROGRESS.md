@@ -765,5 +765,33 @@ What this proves: the path, on a real provider, from persisted intent, to the at
 
 Afterwards `.env` was set back to MOCK: the two Kapso lines were commented out, and the containers were recreated and show `MOCK / META`. The Kapso key remains in the owner's `.env`.
 
+### 2b.6 Import page, with header inspection (D26): 23 December 2026 (macOS)
+Branch `feat/2b6-import`. The owner chose option A: the API exposes the worksheets and their header names so the page can offer a mapping.
+
+What changed:
+- Migration `0006_import_inspection`: `import_jobs.sheets` JSONB (must be an array), `UPDATE (sheets)` granted to `app_api`, and the outbox kind `INSPECT_IMPORT` added to the kind checks and the Owner/Admin enqueue and read policies. The downgrade deletes queued inspections, lifting FORCE row security for that one statement, as 0003 does.
+- Upload enqueues `INSPECT_IMPORT` (dedup `inspect:{job}`). The worker reads the header row of each worksheet (`spreadsheet.inspect`, at most 50 worksheets) and stores names only. A file it cannot read fails the import while it is still UPLOADED.
+- Preview refuses, with 422, a mapping that names a missing column (`UNKNOWN_COLUMN`) or worksheet (`WORKSHEET_NOT_FOUND`) once the columns are known. Before that, the worker fails the preview with `UNKNOWN_COLUMN`, where it used to report every row as `NAME_MISSING`.
+- Contract v1.4.0: optional, nullable `ImportJob.worksheets`; frontend types regenerated.
+- Page `/contacts/import` (Owner and Admin), linked from the contact list:
+  - steps: upload (10 MB checked in the browser too), worksheet, column mapping guessed from common header names, default region (ID), preview with six counts and a row-problems table, commit, result;
+  - states on the page and in the preview that importing records no consent;
+  - the job ID is kept in the address, so a reload continues the same import.
+
+| Check | Command | Result |
+|---|---|---|
+| Storage for imports | `make up` (local storage had stopped; `supabase stop` then `make up`, data kept: 95 tenants and 25 contacts before and after) | PASS, migration at 0006 |
+| Lint, types, contract | `make check` | PASS |
+| Unit | `pytest tests/unit` (new: inspection of CSV and workbook, never a cell value, no-header failure, `check_columns`) | PASS |
+| Integration, alone | `make test-integration` | 176 passed (4 new: inspection, 422 `UNKNOWN_COLUMN` then a good preview, worker refusal before inspection, unreadable upload). The first run failed `test_migration_round_trip`, because the downgrade's delete was blocked by FORCE row security; fixed |
+| Frontend | `npm test` | 75 passed (9 new: guessing, upload with key and multipart, 10 MB refusal, worksheet and region sent, required fields, 422 message, preview and commit, failed read, role) |
+| Browser, MOCK | `make e2e` | 6 passed; new flow with a synthetic CSV (`;` delimited, 4 rows: 2 imported, 1 without a name, 1 not a number), axe and overflow in both themes at 360, 768 and 1440 px |
+
+Screenshots at 1440 and 360 px were reviewed locally and not committed.
+
+The owner's local `.env` had a space after a comma in `META_TEST_RECIPIENT_ALLOWLIST`, which made `make up` fail when the shell read the file. The spaces were removed; the value is otherwise unchanged. The `scripts/up.sh` defect (missing `.env` keys are not added) is still open.
+
+UAT: UAT-003 and UAT-005 are now also covered through the page. Unresolved: header names come from the file and could be personal in a careless file; they are shown only to Owner and Admin (D26).
+
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

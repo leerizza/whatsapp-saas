@@ -19,7 +19,7 @@ from uuid import UUID
 from sqlalchemy import Connection, text
 
 from app.core.phone import UnreadablePhone, to_e164
-from app.core.spreadsheet import Row, UnreadableFile, read
+from app.core.spreadsheet import Row, UnreadableFile, inspect, read
 
 MAX_STORED_ERRORS = 1_000
 
@@ -41,6 +41,7 @@ def region(job: dict[str, Any]) -> str:
 CONFLICT = "EXTERNAL_REFERENCE_TAKEN"
 DUPLICATE = "DUPLICATE_IN_FILE"
 NAME_MISSING = "NAME_MISSING"
+UNKNOWN_COLUMN = "UNKNOWN_COLUMN"
 TAG_LIMIT = 32
 
 
@@ -179,6 +180,33 @@ def _finish(
     )
 
 
+def run_inspect(connection: Connection, job: dict[str, Any], content: bytes) -> None:
+    """Stores the header row of each worksheet, and nothing else of the file. A file that
+    cannot be read fails now, before anyone maps it. Only an import nobody has started to
+    preview is failed."""
+    try:
+        sheets = inspect(content)
+    except UnreadableFile as exc:
+        connection.execute(
+            text(
+                "UPDATE app.import_jobs SET state = 'FAILED', counts = CAST(:counts AS jsonb),"
+                " updated_at = now() WHERE id = :id AND state = 'UPLOADED'"
+            ),
+            {"counts": json.dumps({"error": exc.code}), "id": job["id"]},
+        )
+        return
+    connection.execute(
+        text(
+            "UPDATE app.import_jobs SET sheets = CAST(:sheets AS jsonb), updated_at = now()"
+            " WHERE id = :id"
+        ),
+        {
+            "sheets": json.dumps([{"name": s.name, "columns": s.columns} for s in sheets]),
+            "id": job["id"],
+        },
+    )
+
+
 def fail_job(connection: Connection, job_id: UUID, code: str) -> None:
     """A file that cannot be read at all. The reason is a code, never its content."""
     _finish(connection, job_id, "FAILED", {"error": code})
@@ -193,9 +221,13 @@ def run_preview(
 ) -> None:
     """Reports what a commit would do, and binds that report to this exact preview."""
     try:
-        _, rows = read(content, job["worksheet"])
+        header, rows = read(content, job["worksheet"])
     except UnreadableFile as exc:
         fail_job(connection, job["id"], exc.code)
+        return
+    # A column the file does not have would leave every row empty; say so instead.
+    if any(column not in header for column in columns(job).values()):
+        fail_job(connection, job["id"], UNKNOWN_COLUMN)
         return
     prepared = prepare(rows, columns(job), region(job))
     known = _existing(connection, tenant_id, list(prepared.contacts))

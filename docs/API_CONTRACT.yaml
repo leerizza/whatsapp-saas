@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: WhatsApp Campaign & Automation Platform API
-  version: 1.3.3
+  version: 1.4.0
   description: Draft PoC/MVP contract. Production disabled; commercial billing/onboarding deferred. Workspace header
     is context only, never authorization. Error responses are normalized. Async 202 is acceptance of job, not delivery.
     Idempotency key reuse with different payload yields 409. JSON objects marked generic are extension points requiring
@@ -2492,7 +2492,9 @@ paths:
     post:
       operationId: preview_import
       summary: Preview import
-      description: Tenant-scoped operation; authorization and validation required.
+      description: Tenant-scoped operation; authorization and validation required. Once the
+        worksheets are known, a mapping that names a column or worksheet the file does not
+        have is refused with 422 UNKNOWN_COLUMN or WORKSHEET_NOT_FOUND.
       x-roles: OWNER,ADMIN
       parameters:
       - name: id
@@ -5974,6 +5976,28 @@ components:
           - string
           - 'null'
           format: date-time
+        worksheets:
+          type:
+          - array
+          - 'null'
+          description: The header row of each worksheet, read by the worker after the upload.
+            Null until it has been read. A CSV has one entry whose name is null. Only header
+            names are returned, never cell values.
+          items:
+            type: object
+            properties:
+              name:
+                type:
+                - string
+                - 'null'
+              columns:
+                type: array
+                items:
+                  type: string
+            required:
+            - name
+            - columns
+            additionalProperties: false
       required:
       - id
       - state
