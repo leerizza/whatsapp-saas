@@ -747,5 +747,23 @@ Found when the owner switched to the Kapso sandbox. `compose.yaml` lists each va
 | New guard | `pytest tests/unit/test_settings.py -k compose`: every `META_*`, `MESSAGING_*` and the suppression key must appear in `compose.yaml` | PASS with the fix; FAILS with the old `compose.yaml` (`['META_TEST_PROVIDER']`) |
 | Lint, types, contract | `make check` | PASS |
 
+### First real send through our own outbox: Kapso sandbox (D25), 23 December 2026 (macOS)
+The owner configured `.env` (`MESSAGING_MODE=META_TEST`, `META_TEST_PROVIDER=KAPSO`, the Kapso key, the sandbox phone number and WABA IDs, and an allowlisted phone activated in the sandbox). Claude never saw the key or the IDs: settings were checked by presence and length only.
+
+What happened, from `app.outbox_jobs`, `app.messages` and `app.message_attempts`:
+
+| Time (UTC) | Event | Result |
+|---|---|---|
+| 00:23 | Two validations of a different account ("mietechtech", the old Meta IDs) | Refused by our adapter before any network call: "not the configured test account" |
+| 00:28 | Validation of the sandbox account ("mtt"), one read-only `GET {phone_number_id}?fields=health_status` through Kapso | CONNECTED. **Kapso answers the D17 health check for the sandbox number**, the main open risk of the plan |
+| 00:28 | A template submission from the Templates page | Kapso answered 403, as documented ("Send templates ❌"). Nothing was sent |
+| 00:31 | `make send-test WORKSPACE=… TO=… TEXT="Pesan uji sistem, abaikan."`, run by the owner in a terminal, with `KIRIM <number>` typed | One message, one attempt, ACCEPTED with a provider `wamid`. Payload `type: text`, the synthetic body |
+
+**The owner reports the message arrived on the phone.** That is the owner's observation; no delivery webhook was received (D25), so the stored status stays ACCEPTED and is not claimed as DELIVERED.
+
+What this proves: the path, on a real provider, from persisted intent, to the attempt committed before the call, to the provider call, to the acceptance recorded, plus the health check and the allowlist. What it does not prove: the Meta account, templates, campaigns or delivery webhooks. **UAT-021 stays BLOCKED.**
+
+Afterwards `.env` was set back to MOCK: the two Kapso lines were commented out, and the containers were recreated and show `MOCK / META`. The Kapso key remains in the owner's `.env`.
+
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.
