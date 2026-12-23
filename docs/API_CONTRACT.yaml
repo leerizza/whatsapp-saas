@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: WhatsApp Campaign & Automation Platform API
-  version: 1.4.0
+  version: 1.5.0
   description: Draft PoC/MVP contract. Production disabled; commercial billing/onboarding deferred. Workspace header
     is context only, never authorization. Error responses are normalized. Async 202 is acceptance of job, not delivery.
     Idempotency key reuse with different payload yields 409. JSON objects marked generic are extension points requiring
@@ -3336,12 +3336,36 @@ paths:
     get:
       operationId: list_campaigns
       summary: List campaigns
-      description: Tenant-scoped operation; authorization and validation required.
+      description: Tenant-scoped operation; authorization and validation required. Newest
+        first, optionally filtered by status and by a part of the name.
       x-roles: OWNER,ADMIN,OPERATOR
       parameters:
       - $ref: '#/components/parameters/Workspace'
       - *id002
       - *id003
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - DRAFT
+          - VALIDATING
+          - READY
+          - SCHEDULED
+          - RUNNING
+          - PAUSED
+          - CANCELLED
+          - FAILED
+          - COMPLETED
+          - COMPLETED_WITH_ERRORS
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 120
       responses:
         '200':
           description: Success
@@ -4202,6 +4226,80 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ScheduleInput'
+  /api/v1/campaigns/{id}/render:
+    get:
+      operationId: render_campaign_message
+      summary: Render the campaign message for one recipient
+      description: The server's own rendering of the template for one contact of the draft's
+        audience, the same rendering a send uses (D30). Without contact_id the first eligible
+        recipient is used. Missing variables are listed rather than filled. 404 when the
+        contact is not in the audience.
+      x-roles: OWNER,ADMIN,OPERATOR
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/Workspace'
+      - name: contact_id
+        in: query
+        required: false
+        schema: *id001
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderedMessage'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict or stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/campaigns/{id}/results:
     get:
       operationId: campaign_results
@@ -5042,6 +5140,70 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
   /api/v1/usage/limits:
+    get:
+      operationId: get_usage_limit
+      summary: Read the workspace's spending limit, frequency cap and quiet hours
+      description: The current period's limit and reservations. Before the owner sets a limit,
+        `configured` is false, `limit_minor` is 0 and the frequency cap and quiet hours are the
+        defaults of D27; a campaign cannot start until a limit is set (D28).
+      x-roles: OWNER,ADMIN,OPERATOR
+      parameters:
+      - $ref: '#/components/parameters/Workspace'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usage'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthenticated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict or stale revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Rate limited
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     put:
       operationId: set_usage_limit
       summary: Set usage limit
@@ -6170,6 +6332,19 @@ components:
           - string
           - 'null'
           format: date-time
+        preview_hash:
+          type:
+          - string
+          - 'null'
+          description: The preview the current revision was validated with; null after a change.
+        approved_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
       required:
       - id
       - name
@@ -6218,6 +6393,38 @@ components:
             type: string
         quote:
           $ref: '#/components/schemas/Quote'
+        recipient_count:
+          type: integer
+          minimum: 0
+          description: Distinct contacts in the chosen groups, before exclusions.
+        duplicate_count:
+          type: integer
+          minimum: 0
+          description: Group memberships beyond the first for the same contact; each contact
+            is counted once.
+        exclusion_counts:
+          type: object
+          description: Excluded contacts by reason (D30). Each excluded contact has one reason.
+          properties:
+            INVALID_NUMBER:
+              type: integer
+              minimum: 0
+            OPTED_OUT:
+              type: integer
+              minimum: 0
+            NO_CONSENT_FOR_PURPOSE:
+              type: integer
+              minimum: 0
+            FREQUENCY_CAP:
+              type: integer
+              minimum: 0
+            ARCHIVED:
+              type: integer
+              minimum: 0
+            MISSING_VARIABLE:
+              type: integer
+              minimum: 0
+          additionalProperties: false
       required:
       - revision
       - preview_hash
@@ -6511,12 +6718,66 @@ components:
         limit_minor: *id028
         period_start: *id005
         period_end: *id005
+        frequency_cap:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: Most campaign messages one contact may receive in 24 hours (D27).
+        quiet_hours:
+          $ref: '#/components/schemas/QuietHours'
+        configured:
+          type: boolean
+          description: False until the owner sets a limit for the current period.
       required:
       - currency
       - reserved_minor
       - limit_minor
       - period_start
       - period_end
+      additionalProperties: false
+    QuietHours:
+      type: object
+      description: Local times in the workspace timezone during which campaign sends wait
+        (D27). An end before the start crosses midnight.
+      properties:
+        start:
+          type: string
+          pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+        end:
+          type: string
+          pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+      required:
+      - start
+      - end
+      additionalProperties: false
+    RenderedMessage:
+      type: object
+      properties:
+        contact_id: *id001
+        body:
+          type: string
+          description: The body text as the recipient reads it.
+        components:
+          type: array
+          description: The template components as sent to the provider.
+          items:
+            type: object
+            additionalProperties: true
+        missing_variables:
+          type: array
+          items:
+            type: string
+        exclusion_reason:
+          type:
+          - string
+          - 'null'
+          description: Why this contact would not receive the campaign, or null.
+      required:
+      - contact_id
+      - body
+      - components
+      - missing_variables
+      - exclusion_reason
       additionalProperties: false
     LimitInput:
       type: object
@@ -6526,7 +6787,9 @@ components:
         frequency_cap:
           type: integer
           minimum: 1
-        quiet_hours: *id008
+          maximum: 100
+        quiet_hours:
+          $ref: '#/components/schemas/QuietHours'
       required:
       - limit_minor
       - currency

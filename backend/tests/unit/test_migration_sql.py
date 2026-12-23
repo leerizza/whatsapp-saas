@@ -30,9 +30,18 @@ SPRINT_2_TABLES = (
     "import_jobs",
     "import_job_errors",
 )
+SPRINT_3_TABLES = (
+    "pricing_rates",
+    "workspace_limits",
+    "campaigns",
+    "campaign_groups",
+    "campaign_quotes",
+    "campaign_recipients",
+    "usage_records",
+)
 # 0004 changes grants and one check on a table 0003 created; it creates no table.
 # 0005 adds and moves columns on those tables; it creates none either.
-TRIGGER_FUNCTIONS = {"keep_last_owner", "reject_future_consent"}
+TRIGGER_FUNCTIONS = {"keep_last_owner", "reject_future_consent", "reject_overlapping_rate"}
 
 
 @pytest.fixture(scope="module")
@@ -58,6 +67,7 @@ def test_every_table_has_forced_rls_and_a_policy(upgrade_sql: str) -> None:
         "idempotency_keys",
         *MESSAGING_TABLES,
         *SPRINT_2_TABLES,
+        *SPRINT_3_TABLES,
     }
     for table in tables:
         assert f"ALTER TABLE app.{table} ENABLE ROW LEVEL SECURITY" in upgrade_sql
@@ -69,7 +79,7 @@ def test_every_table_has_forced_rls_and_a_policy(upgrade_sql: str) -> None:
 
 def test_functions_pin_search_path_and_exclude_public(upgrade_sql: str) -> None:
     functions = re.findall(r"CREATE FUNCTION app\.(\w+)\(.*?AS \$\$", upgrade_sql, re.S)
-    assert len(functions) == 11
+    assert len(functions) == 12
     assert upgrade_sql.count("SET search_path = ''") == len(functions)
     # Five bootstrap functions in total (D2, D11).
     assert upgrade_sql.count("SECURITY DEFINER") == 5

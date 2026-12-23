@@ -10,6 +10,7 @@ from pydantic import SecretStr
 
 from app.api.routes import (
     accounts,
+    campaigns,
     contacts,
     groups,
     health,
@@ -26,11 +27,13 @@ from app.core.security import JwksCache, TokenVerifier
 from app.db.session import Database, build_engine
 from app.integrations.storage import build_storage
 from app.repositories.accounts import SqlAccountUnitOfWork
+from app.repositories.campaigns import SqlCampaignUnitOfWork
 from app.repositories.contacts import SqlContactUnitOfWork
 from app.repositories.imports import SqlImportUnitOfWork
 from app.repositories.templates import SqlTemplateUnitOfWork
 from app.repositories.workspaces import SqlUnitOfWork
 from app.services.accounts import AccountService
+from app.services.campaigns import CampaignService
 from app.services.contacts import ContactService
 from app.services.imports import ImportService
 from app.services.templates import TemplateService
@@ -77,6 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         SqlContactUnitOfWork(database), _secret(settings.suppression_hash_key)
     )
     app.state.templates = TemplateService(SqlTemplateUnitOfWork(database), settings.messaging_mode)
+    app.state.campaigns = CampaignService(SqlCampaignUnitOfWork(database), settings.messaging_mode)
     app.state.imports = ImportService(
         SqlImportUnitOfWork(database), build_storage(settings, http), settings.import_max_bytes
     )
@@ -117,5 +121,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(contacts.router)
     app.include_router(groups.router)
     app.include_router(templates.router)
+    app.include_router(campaigns.router)
+    app.include_router(campaigns.usage)
     app.include_router(webhooks.router)
     return app

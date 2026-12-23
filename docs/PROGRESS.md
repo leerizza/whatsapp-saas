@@ -810,5 +810,38 @@ What changed:
 
 Screenshots at 1440 and 360 px were reviewed locally and not committed.
 
+### Sprint 3 slice 3.1: campaign drafts, preview and confirmation: 23 December 2026 (macOS)
+Branch `feat/sprint-3-campaigns`. The plan `docs/plans/SPRINT_3_PLAN.md` and D27 to D31 were approved by the owner ("setuju semua rekomendasi, lanjut bangun 3.1"). This slice is API only and sends nothing: no message, attempt, outbox job or reservation is created by any of it.
+
+What changed:
+- **Contract v1.5.0 (D30).**
+  - New `GET /campaigns/{id}/render` and `GET /usage/limits`.
+  - Preview gains counts by exclusion reason.
+  - The campaign list gains `status` and `q` filters.
+  - `Usage` gains the frequency cap, quiet hours and `configured`.
+  - `QuietHours` replaces the free object in `LimitInput`.
+- **Migration `0007_campaigns`.**
+  - Tables: `pricing_rates` (global; a trigger refuses overlapping intervals; a labelled synthetic MOCK tariff is seeded), `workspace_limits`, `campaigns`, `campaign_groups`, `campaign_quotes`, `campaign_recipients` and `usage_records`.
+  - `messages` gains `campaign_id` and `campaign_recipient_id` with their partial unique indexes.
+  - Owner, admin and operator may read `messages`, for the frequency cap now and for results in 3.2.
+  - Every new table has forced RLS. Operators build drafts; only owner and admin write frozen recipients; only the owner writes the limit.
+- **`app/core/campaigns.py`, the one renderer.** It also holds variable sources (`full_name`, `email`, `external_reference`, `attr:<key>`, `text:<words>`), the reason order, the preview hash, round-up estimates, the monthly period in the workspace timezone, and quiet hours across midnight.
+- **Endpoints.** create, list, get, update (draft only, raises the revision and clears the preview), validate, render, confirm (owner and admin), reopen (READY or SCHEDULED, only without messages), and get or set the limit (set is owner only).
+- **Validate** resolves the audience, de-duplicates it, and excludes contacts in this order: `ARCHIVED`, `INVALID_NUMBER`, `OPTED_OUT`, `NO_CONSENT_FOR_PURPOSE` (consent for the campaign's purpose or ALL, D29), `MISSING_VARIABLE`, `FREQUENCY_CAP` (D27). It also takes a quote and stores the preview hash.
+- **Confirm** recomputes the audience and refuses with `PREVIEW_STALE` if anything moved (UAT-023). It also refuses an expired quote, a missing rate (D28) and a budget below the estimate. On success it freezes the recipients and moves the campaign to READY with `approved_by`.
+
+| Check | Command | Result |
+|---|---|---|
+| Migration | `alembic upgrade head`, `downgrade 0006`, `upgrade head` on the local database | PASS. An overlapping rate and a `*` rate for META were refused by hand |
+| Lint, types, contract | `make check` | PASS |
+| Unit | `pytest tests/unit` (new `test_campaign_rules.py`: placeholders, renderer, sources, mapping, D29, round-up, country, period, quiet hours, hash) | PASS |
+| Integration, alone | `make test-integration` | 196 passed, 20 new in `test_campaigns_api.py`. Covered: the preview with every reason, render, confirm roles and frozen scope, UAT-023 (edit and a later opt-out), reopen, validation refusals, workspace references, frequency cap and limit, a limit below reservations, list filters, role matrix, another workspace |
+| Mutation | Consent read for any purpose; confirm without recomputing | Each made tests fail (3 and 1), then reverted |
+| Frontend | `npm test` (types regenerated, no page change) | 77 passed |
+
+Not done in this slice (by plan): start, schedule, pause, resume, cancel, results, dispatch, reservation and the worker's purpose-aware consent (3.2); the pages (3.3). UAT-023 is covered at the API; the other Sprint 3 UAT IDs need 3.2.
+
+Note: `MISSING_VARIABLE` was added to the approved reason list (D30) because a send must not carry an empty parameter.
+
 ## Sprint log template
 Date / sprint / task IDs / changed files / test commands and exact outcomes / UAT IDs / known defects / blockers / decisions / next approved task. Mark PASS only with reproducible evidence; distinguish SKIPPED and BLOCKED. Update after each implementation session.

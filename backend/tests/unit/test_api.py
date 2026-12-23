@@ -99,8 +99,9 @@ def test_implemented_routes_match_the_contract(api: Api) -> None:
         for path, item in generated["paths"].items()
         for method, operation in item.items()
     }
-    # Sprint 0 and 1, plus Sprint 2: contacts, groups, consent, templates and imports.
-    assert len(implemented) == 47
+    # Sprint 0 and 1, Sprint 2 (contacts, groups, consent, templates, imports), and Sprint 3
+    # slice 3.1: campaign drafts, validate, render, confirm, reopen and the usage limit.
+    assert len(implemented) == 57
     for operation_id, (method, path, operation) in implemented.items():
         assert documented[operation_id][:2] == (method, path)
         success = {code for code in operation["responses"] if code.startswith("2")}
