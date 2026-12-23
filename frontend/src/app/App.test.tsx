@@ -280,9 +280,11 @@ test('the navigation lists only pages that exist, in two groups', async () => {
       .getAllByRole('link')
       .map((link) => link.textContent),
   ).toEqual([
+    'Ringkasan',
     'Kontak',
     'Template Pesan',
     'Kampanye',
+    'Analitik',
     'Integrasi',
     'Pengguna dan Hak Akses',
     'Pengaturan',

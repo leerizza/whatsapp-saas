@@ -132,6 +132,7 @@ All tenant tables have `id UUID PK`, `tenant_id UUID NOT NULL FK tenants(id)`, `
 | `tasks` | tenant | contact_id nullable, automation_run_id nullable, title, assignee_user_id nullable, status, due_at nullable | contact_id → contacts, automation_run_id → automation_runs |
 
 ## Integrity rules
+- Aggregate reads for every member (D40, migration 0009): `app.workspace_metrics(period_start, period_end, campaign_id)` and `app.workspace_usage(at)` are SECURITY DEFINER functions that return counts and amounts only, for the current workspace and only to its members. They are the one way a viewer reads anything derived from messages, contacts or usage.
 - Budget reservations lock the matching `workspace_limits` row; `usage_records` is the audit ledger, not the balance.
 - Consent and opt-out `occurred_at` must not be in the future.
 - Validate account/template/campaign recipient consistency beyond tenant FK: template version belongs to campaign account; contact matches conversation and recipient; immutable snapshot references correct campaign revision. Use constraints where possible, otherwise locked transactional service checks.

@@ -5,6 +5,8 @@ import {
   RegisterPage,
   ResetPasswordPage,
 } from '../features/auth/pages';
+import { AnalyticsPage } from '../features/analytics/AnalyticsPage';
+import { OverviewPage } from '../features/analytics/OverviewPage';
 import { CampaignPage } from '../features/campaigns/CampaignPage';
 import { CampaignsPage } from '../features/campaigns/CampaignsPage';
 import { CampaignWizard } from '../features/campaigns/CampaignWizard';
@@ -52,6 +54,8 @@ export function App() {
         <Route path="/contacts" element={<ContactsPage />} />
         <Route path="/contacts/import" element={<ImportPage />} />
         <Route path="/templates" element={<TemplatesPage />} />
+        <Route path="/overview" element={<OverviewPage />} />
+        <Route path="/analytics" element={<AnalyticsPage />} />
         <Route path="/campaigns" element={<CampaignsPage />} />
         <Route path="/campaigns/new" element={<CampaignWizard />} />
         <Route path="/campaigns/:id" element={<CampaignPage />} />
