@@ -7,6 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.core.errors import ApiError, unauthenticated
 from app.core.security import Principal, TokenVerifier
 from app.services.accounts import AccountService
+from app.services.campaigns import CampaignService
 from app.services.contacts import ContactService
 from app.services.imports import ImportService
 from app.services.templates import TemplateService
@@ -65,6 +66,11 @@ def get_template_service(request: Request) -> TemplateService:
     return service
 
 
+def get_campaign_service(request: Request) -> CampaignService:
+    service: CampaignService = request.app.state.campaigns
+    return service
+
+
 def get_service(request: Request) -> WorkspaceService:
     service: WorkspaceService = request.app.state.workspaces
     return service
@@ -78,6 +84,7 @@ Accounts = Annotated[AccountService, Depends(get_account_service)]
 Contacts = Annotated[ContactService, Depends(get_contact_service)]
 Templates = Annotated[TemplateService, Depends(get_template_service)]
 Imports = Annotated[ImportService, Depends(get_import_service)]
+Campaigns = Annotated[CampaignService, Depends(get_campaign_service)]
 IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)]
 """The revision a read returned. An edit that carries a stale one changes nothing (D18)."""
 IfMatch = Annotated[str, Header(alias="If-Match", min_length=1, max_length=128)]

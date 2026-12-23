@@ -709,7 +709,7 @@ export interface paths {
         };
         /**
          * List campaigns
-         * @description Tenant-scoped operation; authorization and validation required.
+         * @description Tenant-scoped operation; authorization and validation required. Newest first, optionally filtered by status and by a part of the name.
          */
         get: operations["list_campaigns"];
         put?: never;
@@ -902,6 +902,26 @@ export interface paths {
          * @description Tenant-scoped operation; authorization and validation required.
          */
         post: operations["schedule_campaign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/campaigns/{id}/render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Render the campaign message for one recipient
+         * @description The server's own rendering of the template for one contact of the draft's audience, the same rendering a send uses (D30). Without contact_id the first eligible recipient is used. Missing variables are listed rather than filled. 404 when the contact is not in the audience.
+         */
+        get: operations["render_campaign_message"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1123,7 +1143,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Read the workspace's spending limit, frequency cap and quiet hours
+         * @description The current period's limit and reservations. Before the owner sets a limit, `configured` is false, `limit_minor` is 0 and the frequency cap and quiet hours are the defaults of D27; a campaign cannot start until a limit is set (D28).
+         */
+        get: operations["get_usage_limit"];
         /**
          * Set usage limit
          * @description Tenant-scoped operation; authorization and validation required.
@@ -1554,6 +1578,12 @@ export interface components {
             revision: number;
             /** Format: date-time */
             schedule_at?: string | null;
+            /** @description The preview the current revision was validated with; null after a change. */
+            preview_hash?: string | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            /** Format: date-time */
+            created_at?: string;
         };
         Quote: {
             /** Format: uuid */
@@ -1575,6 +1605,19 @@ export interface components {
             }[];
             sample_messages?: string[];
             quote: components["schemas"]["Quote"];
+            /** @description Distinct contacts in the chosen groups, before exclusions. */
+            recipient_count?: number;
+            /** @description Group memberships beyond the first for the same contact; each contact is counted once. */
+            duplicate_count?: number;
+            /** @description Excluded contacts by reason (D30). Each excluded contact has one reason. */
+            exclusion_counts?: {
+                INVALID_NUMBER?: number;
+                OPTED_OUT?: number;
+                NO_CONSENT_FOR_PURPOSE?: number;
+                FREQUENCY_CAP?: number;
+                ARCHIVED?: number;
+                MISSING_VARIABLE?: number;
+            };
         };
         CampaignConfirm: {
             revision: number;
@@ -1712,14 +1755,35 @@ export interface components {
             period_start: string;
             /** Format: date-time */
             period_end: string;
+            /** @description Most campaign messages one contact may receive in 24 hours (D27). */
+            frequency_cap?: number;
+            quiet_hours?: components["schemas"]["QuietHours"];
+            /** @description False until the owner sets a limit for the current period. */
+            configured?: boolean;
+        };
+        /** @description Local times in the workspace timezone during which campaign sends wait (D27). An end before the start crosses midnight. */
+        QuietHours: {
+            start: string;
+            end: string;
+        };
+        RenderedMessage: {
+            /** Format: uuid */
+            contact_id: string;
+            /** @description The body text as the recipient reads it. */
+            body: string;
+            /** @description The template components as sent to the provider. */
+            components: {
+                [key: string]: unknown;
+            }[];
+            missing_variables: string[];
+            /** @description Why this contact would not receive the campaign, or null. */
+            exclusion_reason: string | null;
         };
         LimitInput: {
             limit_minor: number;
             currency: string;
             frequency_cap: number;
-            quiet_hours?: {
-                [key: string]: unknown;
-            };
+            quiet_hours?: components["schemas"]["QuietHours"];
         };
         ExportInput: {
             /** @enum {string} */
@@ -6403,6 +6467,8 @@ export interface operations {
             query?: {
                 cursor?: string;
                 limit?: number;
+                status?: "DRAFT" | "VALIDATING" | "READY" | "SCHEDULED" | "RUNNING" | "PAUSED" | "CANCELLED" | "FAILED" | "COMPLETED" | "COMPLETED_WITH_ERRORS";
+                q?: string;
             };
             header: {
                 "X-Workspace-ID": components["parameters"]["Workspace"];
@@ -7598,6 +7664,104 @@ export interface operations {
             };
         };
     };
+    render_campaign_message: {
+        parameters: {
+            query?: {
+                contact_id?: string;
+            };
+            header: {
+                "X-Workspace-ID": components["parameters"]["Workspace"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenderedMessage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict or stale revision */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     campaign_results: {
         parameters: {
             query?: {
@@ -8693,6 +8857,100 @@ export interface operations {
                 period_start?: string;
                 period_end?: string;
             };
+            header: {
+                "X-Workspace-ID": components["parameters"]["Workspace"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Usage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict or stale revision */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Temporarily unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get_usage_limit: {
+        parameters: {
+            query?: never;
             header: {
                 "X-Workspace-ID": components["parameters"]["Workspace"];
             };
