@@ -23,6 +23,7 @@ from app.integrations.whatsapp.base import (
     TemplateRefused,
     TemplateStatus,
     TemplateSubmitted,
+    TextMessage,
     Unknown,
     refuse_unless_sendable,
 )
@@ -50,6 +51,7 @@ class MockScenario:
 class MockAdapter:
     scenario: MockScenario = field(default_factory=MockScenario)
     sent: list[TemplateMessage] = field(default_factory=list)
+    texts: list[TextMessage] = field(default_factory=list)
     submitted: list[TemplateDraft] = field(default_factory=list)
     mode: Literal["MOCK", "META_TEST"] = "MOCK"
 
@@ -63,7 +65,21 @@ class MockAdapter:
         if refused:
             return refused
         self.sent.append(message)
-        target = message.recipient.phone_e164 or message.recipient.user_id or ""
+        return self._outcome(
+            message.message_id, message.recipient.phone_e164, message.recipient.user_id
+        )
+
+    def send_text(self, account: Account, message: TextMessage) -> SendResult:
+        refused = refuse_unless_sendable(account)
+        if refused:
+            return refused
+        self.texts.append(message)
+        return self._outcome(
+            message.message_id, message.recipient.phone_e164, message.recipient.user_id
+        )
+
+    def _outcome(self, message_id: str, phone: str | None, user_id: str | None) -> SendResult:
+        target = phone or user_id or ""
         outcome = self.scenario.outcomes.get(target, "ACCEPT")
         if outcome == "REJECT":
             return Rejected(reason="simulated permanent rejection", retryable=False, code="MOCK")
@@ -72,7 +88,7 @@ class MockAdapter:
         if outcome == "TIMEOUT":
             return Unknown(reason="simulated timeout after sending")
         # The same message always gets the same ID, so replays are recognisable.
-        digest = hashlib.sha256(message.message_id.encode()).hexdigest()[:32]
+        digest = hashlib.sha256(message_id.encode()).hexdigest()[:32]
         return Accepted(provider_message_id=f"wamid.MOCK.{digest}")
 
     def submit_template(self, account: Account, draft: TemplateDraft) -> SubmitResult:

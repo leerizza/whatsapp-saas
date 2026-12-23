@@ -47,6 +47,25 @@ class TemplateMessage:
 
 
 @dataclass(frozen=True)
+class TextMessage:
+    """One outbound free-text message. Only the Kapso sandbox test send uses it (D25): free
+    text needs an open service window, and campaigns always send templates."""
+
+    message_id: str
+    recipient: Recipient
+    body: str
+
+    def __post_init__(self) -> None:
+        if not 1 <= len(self.body) <= TEXT_MAX:
+            raise ValueError(f"a text message has 1 to {TEXT_MAX} characters")
+
+
+TEXT_MAX = 4096  # the Cloud API's limit for a text body
+
+OutboundMessage = TemplateMessage | TextMessage
+
+
+@dataclass(frozen=True)
 class Accepted:
     provider_message_id: str
 
@@ -164,6 +183,8 @@ class MessagingAdapter(Protocol):
     def validate_account(self, account: Account) -> AccountCheck: ...
 
     def send_template(self, account: Account, message: TemplateMessage) -> SendResult: ...
+
+    def send_text(self, account: Account, message: TextMessage) -> SendResult: ...
 
     def submit_template(self, account: Account, draft: TemplateDraft) -> SubmitResult: ...
 

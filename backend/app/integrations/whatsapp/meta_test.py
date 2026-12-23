@@ -27,12 +27,20 @@ from app.integrations.whatsapp.base import (
     TemplateRefused,
     TemplateSubmitted,
     TemplateUnknown,
+    TextMessage,
     Unknown,
     normalize_template_status,
     refuse_unless_sendable,
 )
 
-GRAPH_HOST = "https://graph.facebook.com"
+Provider = Literal["META", "KAPSO"]
+
+# The only hosts META_TEST may call, and how each expects the credential (D25). A setting
+# picks a row; no setting can name another host.
+PROVIDERS: dict[Provider, tuple[str, str]] = {
+    "META": ("https://graph.facebook.com", "Authorization"),
+    "KAPSO": ("https://api.kapso.ai/meta/whatsapp", "X-API-Key"),
+}
 TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 MAX_TEMPLATE_PAGES = 100
 
@@ -44,6 +52,7 @@ class MetaTestConfig:
     waba_id: str
     phone_number_id: str
     allowlist: frozenset[str]
+    provider: Provider = "META"
 
     @classmethod
     def from_settings(cls, settings: Settings) -> MetaTestConfig:
@@ -62,6 +71,7 @@ class MetaTestConfig:
             waba_id=settings.meta_test_waba_id,
             phone_number_id=settings.meta_test_phone_number_id,
             allowlist=frozenset(settings.meta_test_recipient_allowlist),
+            provider=settings.meta_test_provider,
         )
 
 
@@ -73,10 +83,13 @@ class MetaTestAdapter:
         self._http = http
 
     def _url(self, path: str) -> str:
-        return f"{GRAPH_HOST}/{self._config.graph_version}/{path}"
+        host, _ = PROVIDERS[self._config.provider]
+        return f"{host}/{self._config.graph_version}/{path}"
 
     def _headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self._config.access_token}"}
+        _, header = PROVIDERS[self._config.provider]
+        token = self._config.access_token
+        return {header: f"Bearer {token}" if header == "Authorization" else token}
 
     def _is_test_account(self, account: Account) -> bool:
         return (account.waba_id, account.phone_number_id) == (
@@ -102,25 +115,50 @@ class MetaTestAdapter:
         return _health(response)
 
     def send_template(self, account: Account, message: TemplateMessage) -> SendResult:
+        return self._send(
+            account,
+            message.recipient.phone_e164,
+            {
+                "type": "template",
+                "template": {
+                    "name": message.template_name,
+                    "language": {"code": message.language},
+                    "components": message.components,
+                },
+                "biz_opaque_callback_data": message.message_id,
+            },
+        )
+
+    def send_text(self, account: Account, message: TextMessage) -> SendResult:
+        """Free text, for the Kapso sandbox only (D25). Never sent to a Meta number: D12
+        approves one template send, not free text."""
+        if self._config.provider != "KAPSO":
+            return Rejected(
+                reason="free text is only for the Kapso sandbox", retryable=False, code="TEST"
+            )
+        return self._send(
+            account,
+            message.recipient.phone_e164,
+            {
+                "type": "text",
+                "text": {"body": message.body, "preview_url": False},
+                "biz_opaque_callback_data": message.message_id,
+            },
+        )
+
+    def _send(self, account: Account, phone: str | None, content: dict[str, Any]) -> SendResult:
         refused = refuse_unless_sendable(account)
         if refused:
             return refused
         if not self._is_test_account(account):
             return Rejected(reason="not the configured test account", retryable=False, code="TEST")
-        phone = message.recipient.phone_e164
         # The allowlist holds phone numbers, so a user-ID-only recipient is never reached here.
         if phone is None or phone not in self._config.allowlist:
             return Rejected(reason="recipient is not allowlisted", retryable=False, code="TEST")
         body: dict[str, Any] = {
             "messaging_product": "whatsapp",
             "to": phone.removeprefix("+"),
-            "type": "template",
-            "template": {
-                "name": message.template_name,
-                "language": {"code": message.language},
-                "components": message.components,
-            },
-            "biz_opaque_callback_data": message.message_id,
+            **content,
         }
         try:
             response = self._http.post(

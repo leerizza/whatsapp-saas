@@ -52,9 +52,9 @@ test-integration:  ## Database, RLS and login tests; needs `make up`
 e2e:  ## Browser tests; needs `make up`
 	cd frontend && npx playwright install chromium && npm run e2e
 
-send-test:  ## ONE real META_TEST send; owner approval typed each run (D12). WORKSPACE=<id> TO=<+E.164>
-	@test -n "$(WORKSPACE)" -a -n "$(TO)" || { echo "Usage: make send-test WORKSPACE=<id> TO=<+E.164>"; exit 1; }
-	$(UV_RUN) python -m app.workers.send_test --workspace "$(WORKSPACE)" --to "$(TO)"
+send-test:  ## ONE real META_TEST send; owner approval typed each run (D12). WORKSPACE=<id> TO=<+E.164> [TEXT=... Kapso sandbox only, D25]
+	@test -n "$(WORKSPACE)" -a -n "$(TO)" || { echo "Usage: make send-test WORKSPACE=<id> TO=<+E.164> [TEXT=...]"; exit 1; }
+	$(UV_RUN) python -m app.workers.send_test --workspace "$(WORKSPACE)" --to "$(TO)" $(if $(TEXT),--text "$(TEXT)")
 
 scan:  ## Secret scan and dependency audit
 	docker run --rm -v "$(CURDIR):/repo:ro" $(GITLEAKS_IMAGE) git /repo --redact

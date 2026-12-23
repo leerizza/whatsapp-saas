@@ -319,3 +319,98 @@ def test_the_mock_worker_never_answers_for_a_real_account(
         "SELECT state, last_error FROM app.outbox_jobs WHERE account_id = %s", (account_id,)
     ).fetchall()
     assert jobs == [("FAILED", "ACCOUNT_MODE")] * 2
+
+
+# Kapso sandbox (D25) ------------------------------------------------------------------
+
+
+@pytest.fixture
+def kapso(settings: Settings) -> Settings:
+    return settings.model_copy(update={"meta_test_provider": "KAPSO"})
+
+
+def test_text_and_provider_must_match(
+    database: Database,
+    world: World,
+    settings: Settings,
+    kapso: Settings,
+    phone_number_id: str,
+    admin: psycopg.Connection,
+) -> None:
+    connected_account(database, world, phone_number_id)
+    text_to_meta = Request(world.ani_tenant, TO, text="Pesan uji")
+    assert "only for the Kapso sandbox" in refuse(database, settings, text_to_meta, admin)
+    template_to_kapso = Request(world.ani_tenant, TO)
+    assert "only for the Kapso sandbox" in refuse(database, kapso, template_to_kapso, admin)
+    too_long = Request(world.ani_tenant, TO, text="x" * 4097)
+    assert "1 to 4096" in refuse(database, kapso, too_long, admin)
+
+
+def test_kapso_text_send_goes_through_the_worker_once(
+    database: Database,
+    world: World,
+    kapso: Settings,
+    phone_number_id: str,
+    admin: psycopg.Connection,
+) -> None:
+    connected_account(database, world, phone_number_id)
+    request = Request(world.ani_tenant, TO, text="Pesan uji sistem, abaikan.")
+    confirm, prompts = approve(request)
+    message_id = record(database, kapso, request, meta_says(kapso, AVAILABLE), confirm)
+    assert "Kapso sandbox" in prompts[0] and "Pesan uji sistem, abaikan." in prompts[0]
+
+    calls: list[httpx.Request] = []
+    open_attempts: list[int] = []
+
+    def provider(call: httpx.Request) -> httpx.Response:
+        calls.append(call)
+        row = admin.execute(
+            "SELECT count(*) FROM app.message_attempts WHERE message_id = %s AND outcome IS NULL",
+            (message_id,),
+        ).fetchone()
+        assert row is not None
+        open_attempts.append(int(row[0]))
+        return httpx.Response(200, json={"messages": [{"id": "wamid.KAPSO.1"}]})
+
+    adapter = MetaTestAdapter(
+        MetaTestConfig.from_settings(kapso), httpx.Client(transport=httpx.MockTransport(provider))
+    )
+    drain(OutboxWorker(database, adapter, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0))
+    drain(OutboxWorker(database, adapter, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0))
+
+    mine = [call for call in calls if str(message_id) in call.content.decode()]
+    assert len(mine) == 1
+    assert mine[0].url == (f"https://api.kapso.ai/meta/whatsapp/v99.0/{phone_number_id}/messages")
+    assert "authorization" not in mine[0].headers
+    body = httpx.Response(200, content=mine[0].content).json()
+    assert (body["type"], body["text"]["body"]) == ("text", "Pesan uji sistem, abaikan.")
+    assert open_attempts[calls.index(mine[0])] == 1  # committed before the call (D8)
+    assert wait(database, request, message_id, timeout=0) == ("ACCEPTED", None)
+
+
+def test_kapso_text_after_a_timeout_is_unknown_and_never_resent(
+    database: Database,
+    world: World,
+    kapso: Settings,
+    phone_number_id: str,
+    admin: psycopg.Connection,
+) -> None:
+    connected_account(database, world, phone_number_id)
+    request = Request(world.ani_tenant, TO, text="Pesan uji sistem, abaikan.")
+    confirm, _ = approve(request)
+    message_id = record(database, kapso, request, meta_says(kapso, AVAILABLE), confirm)
+    calls: list[httpx.Request] = []
+
+    def slow(call: httpx.Request) -> httpx.Response:
+        calls.append(call)
+        raise httpx.ReadTimeout("no answer")
+
+    adapter = MetaTestAdapter(
+        MetaTestConfig.from_settings(kapso), httpx.Client(transport=httpx.MockTransport(slow))
+    )
+    for _ in range(3):
+        drain(
+            OutboxWorker(database, adapter, suppression_key=SUPPRESSION_KEY, jitter=lambda _: 0.0)
+        )
+    assert len([c for c in calls if str(message_id) in c.content.decode()]) == 1
+    assert wait(database, request, message_id, timeout=0)[0] == "UNKNOWN"

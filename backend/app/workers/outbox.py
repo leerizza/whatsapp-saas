@@ -35,6 +35,7 @@ from app.integrations.whatsapp.base import (
     Accepted,
     Account,
     MessagingAdapter,
+    OutboundMessage,
     Recipient,
     Rejected,
     TemplateDraft,
@@ -43,6 +44,7 @@ from app.integrations.whatsapp.base import (
     TemplateRefused,
     TemplateSubmitted,
     TemplateUnknown,
+    TextMessage,
     Unknown,
 )
 from app.services.imports import preview_version
@@ -411,7 +413,11 @@ class OutboxWorker:
         if prepared is None:
             return
         account, message, attempt_no = prepared
-        result = self._adapter.send_template(account, message)
+        result = (
+            self._adapter.send_text(account, message)
+            if isinstance(message, TextMessage)
+            else self._adapter.send_template(account, message)
+        )
         with self._database.worker_transaction(job.tenant_id) as connection:
             if isinstance(result, Accepted):
                 self._close_attempt(connection, message.message_id, attempt_no, "ACCEPTED", None)
@@ -441,7 +447,7 @@ class OutboxWorker:
         if isinstance(result, Rejected) and result.retryable and job.attempts < MAX_ATTEMPTS:
             raise Retry(result.reason)
 
-    def _prepare_send(self, job: Job) -> tuple[Account, TemplateMessage, int] | None:
+    def _prepare_send(self, job: Job) -> tuple[Account, OutboundMessage, int] | None:
         """Checks fresh records and commits the attempt. None when nothing may be sent."""
         with self._database.worker_transaction(job.tenant_id) as connection:
             row = _row(
@@ -528,13 +534,19 @@ class OutboxWorker:
                 {"no": attempt_no, "id": message_id},
             )
             payload = row["payload"]
-            message = TemplateMessage(
-                message_id=str(message_id),
-                recipient=Recipient(phone_e164=row["phone_e164"], user_id=user_id),
-                template_name=str(payload.get("template_name", "")),
-                language=str(payload.get("language", "")),
-                components=list(payload.get("components", [])),
-            )
+            recipient = Recipient(phone_e164=row["phone_e164"], user_id=user_id)
+            message: OutboundMessage
+            if payload.get("type") == "text":
+                # Recorded only by the Kapso sandbox test send (D25).
+                message = TextMessage(str(message_id), recipient, str(payload.get("body", "")))
+            else:
+                message = TemplateMessage(
+                    message_id=str(message_id),
+                    recipient=recipient,
+                    template_name=str(payload.get("template_name", "")),
+                    language=str(payload.get("language", "")),
+                    components=list(payload.get("components", [])),
+                )
             account = Account(row["waba_id"], row["phone_number_id"], row["account_status"])
         return account, message, attempt_no
 
